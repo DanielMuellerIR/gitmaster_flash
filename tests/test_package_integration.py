@@ -4,6 +4,9 @@ import copy
 import io
 import json
 import os
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -11,6 +14,35 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import gitmaster_flash as g
+
+
+class BenchmarkPackageTests(unittest.TestCase):
+    def test_incomplete_baseline_does_not_import_modules_from_the_current_program(self):
+        source = Path(g.__file__).resolve().parent
+        with tempfile.TemporaryDirectory(prefix="gmf-benchmark-fixture-") as tmp:
+            baseline = Path(tmp) / "baseline"
+            baseline.mkdir()
+            for name in ("gitmaster_flash.py", "gmf_comparison.py", "gmf_translations.py"):
+                shutil.copy2(source / name, baseline / name)
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(source / "tools/benchmark-scan.py"),
+                    "--baseline",
+                    str(baseline / "gitmaster_flash.py"),
+                    "--repetitions",
+                    "1",
+                ],
+                cwd=tmp,
+                env=g._demo_env(),
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("baseline is missing gmf_text.py", result.stderr)
+        self.assertEqual(result.stdout, "")
 
 
 class PackageIntegrationTests(unittest.TestCase):

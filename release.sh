@@ -118,7 +118,8 @@ if [[ "$archive_version" != "$version" ]]; then
   print -u2 -- "FEHLER: Archiv meldet Version '$archive_version', erwartet '$version'."
   exit 1
 fi
-for required_path in gitmaster_flash.py gmf_translations.py gmf.zsh install.sh install-linux.sh \
+for required_path in gitmaster_flash.py gmf_comparison.py gmf_text.py gmf_translations.py \
+                     gmf.zsh install.sh install-linux.sh \
                      tools/install.py tools/check-zshrc.zsh tests \
                      README.md README.de.md LICENSE; do
   if [[ ! -e "$stage/probe/gitmaster_flash-$version/$required_path" ]]; then

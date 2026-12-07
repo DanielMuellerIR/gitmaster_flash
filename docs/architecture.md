@@ -8,8 +8,10 @@ The command line and the curses interface share one Python program,
 [gitmaster_flash.py](../gitmaster_flash.py). The program reads Git status,
 refs and configuration into repository records. List output, saved
 snapshots and the TUI use those records. The bilingual messages live in
-[gmf_translations.py](../gmf_translations.py). The SSH comparison sends both
-source files over standard input and loads them in the same Python process.
+[gmf_translations.py](../gmf_translations.py). [gmf_comparison.py](../gmf_comparison.py)
+compares repository records, and [gmf_text.py](../gmf_text.py) handles terminal text.
+The SSH comparison sends the program and its modules over standard input
+and loads them in the same Python process.
 Both ends run the same source without a remote installation.
 
 Git calls are non-interactive and use captured output, bounded execution

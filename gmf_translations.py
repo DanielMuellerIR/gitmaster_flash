@@ -1,5 +1,12 @@
 """Englische und deutsche Benutzertexte von Gitmaster Flash."""
 
+from typing import Callable
+
+
+def operation_label(operation: str, translate: Callable[..., str]) -> str:
+    return translate("operation_" + operation.replace("-", "_"))
+
+
 TR = {
     "install_description": {
         "en": "Install the shell wrapper in your user account.",

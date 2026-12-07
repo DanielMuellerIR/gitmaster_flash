@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import importlib.machinery
 import importlib.util
 import json
 import os
@@ -20,23 +21,46 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import gitmaster_flash as g
 
 
+class BaselineModules:
+    def __init__(self, directory: str):
+        self.search_path = [directory]
+
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname not in g.SSH_MODULES:
+            return None
+        spec = importlib.machinery.PathFinder.find_spec(fullname, self.search_path)
+        if spec is None:
+            raise ModuleNotFoundError(f"baseline is missing {fullname}.py", name=fullname)
+        return spec
+
+
 def load_baseline(path: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location("gmf_benchmark_baseline", path)
     if spec is None or spec.loader is None:
         raise ValueError("expected a Python program for --baseline")
     module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    # Eine ausgepackte Vergleichsversion soll ihre eigenen Texte laden.
+    # Eine ausgepackte Vergleichsversion soll ihre eigenen Module laden.
     directory = str(path.resolve().parent)
-    current_translations = sys.modules.pop("gmf_translations", None)
+    finder = BaselineModules(directory)
+    current_modules = {name: sys.modules.pop(name) for name in g.SSH_MODULES if name in sys.modules}
+    previous_baseline = sys.modules.get(spec.name)
+    sys.modules[spec.name] = module
     sys.path.insert(0, directory)
+    sys.meta_path.insert(0, finder)
     try:
         spec.loader.exec_module(module)
+    except BaseException:
+        if previous_baseline is None:
+            sys.modules.pop(spec.name, None)
+        else:
+            sys.modules[spec.name] = previous_baseline
+        raise
     finally:
+        sys.meta_path.remove(finder)
         sys.path.remove(directory)
-        sys.modules.pop("gmf_translations", None)
-        if current_translations is not None:
-            sys.modules["gmf_translations"] = current_translations
+        for name in g.SSH_MODULES:
+            sys.modules.pop(name, None)
+        sys.modules.update(current_modules)
     return module
 
 

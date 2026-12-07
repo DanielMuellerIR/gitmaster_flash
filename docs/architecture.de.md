@@ -9,7 +9,9 @@ Kommandozeile und curses-Oberfläche verwenden dasselbe Python-Programm,
 Konfiguration in Datensätze für die einzelnen Repositories ein.
 Listenausgabe, Snapshots und Oberfläche verwenden diese Datensätze.
 Die zweisprachigen Benutzertexte stehen in [gmf_translations.py](../gmf_translations.py).
-Der SSH-Vergleich überträgt beide Programmteile über die Standardeingabe
+[gmf_comparison.py](../gmf_comparison.py) vergleicht die Datensätze,
+[gmf_text.py](../gmf_text.py) bereitet Texte für das Terminal auf.
+Der SSH-Vergleich überträgt das Programm und seine Module über die Standardeingabe
 zum anderen Rechner und lädt sie dort im selben Python-Prozess. Beide Seiten
 verwenden denselben Quellstand. Der andere Rechner benötigt keine Installation.
 

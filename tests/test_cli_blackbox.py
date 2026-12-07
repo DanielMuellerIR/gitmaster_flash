@@ -494,6 +494,8 @@ def make_installer_fixture(source: Path, repo: Path) -> None:
         "install.sh",
         "install-linux.sh",
         "gitmaster_flash.py",
+        "gmf_comparison.py",
+        "gmf_text.py",
         "gmf_translations.py",
         "gmf.zsh",
         "tools/install.py",
