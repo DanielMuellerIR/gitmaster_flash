@@ -1,8 +1,8 @@
 #!/bin/zsh
 # build.sh — Selbsttest laufen lassen und die README-Bilder erzeugen.
 #
-# gitmaster_flash ist eine einzelne Python-Datei ohne Übersetzungsschritt. Was
-# dieses Projekt trotzdem "baut", sind die Bilder in docs/: Sie sind keine
+# Die Python-Quellen benötigen keinen Übersetzungsschritt. Der Build erzeugt
+# die Bilder in docs/: Sie sind keine
 # Screenshots, sondern werden aus dem echten Programm in einem Pseudo-Terminal
 # erzeugt (docs/make-screens.py) und mitcommittet. Nach einer UI-Änderung
 # müssen sie neu entstehen — genau das tut dieses Skript, nach grünem Selbsttest.

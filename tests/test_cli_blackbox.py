@@ -324,6 +324,69 @@ exit "$rc"
         self.assertIn("changed/new file", result.stdout)
         self.assertNotIn("Cannot reach", result.stderr)
 
+    @unittest.skipIf(os.geteuid() == 0, "root bypasses directory read permissions")
+    def test_incomplete_local_scan_emits_no_list_or_snapshot(self):
+        self._clone_pair()
+        denied = self.local_root / "unreadable group"
+        self._init_repo(denied / "project")
+        denied.chmod(0)
+        try:
+            for flag, lang, message in (
+                ("--list", "en", "Repository scan incomplete"),
+                ("--json", "de", "Repo-Suche unvollständig"),
+            ):
+                with self.subTest(flag=flag):
+                    result = subprocess.run(
+                        [sys.executable, SCRIPT, flag, "--lang", lang, str(self.local_root)],
+                        env=self.env,
+                        capture_output=True,
+                        text=True,
+                        timeout=15,
+                    )
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn(message, result.stderr)
+                    self.assertIn(str(denied), result.stderr)
+        finally:
+            denied.chmod(0o700)
+
+    @unittest.skipIf(os.geteuid() == 0, "root bypasses directory read permissions")
+    def test_incomplete_remote_scan_is_not_a_comparison(self):
+        self._init_repo(self.local_root / "readable")
+        denied = self.remote_root / "unreadable group"
+        self._init_repo(denied / "project")
+        denied.chmod(0)
+        try:
+            result = self._run_gmf()
+        finally:
+            denied.chmod(0o700)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("No repository snapshot from fakehost", result.stderr)
+        self.assertIn("Repository scan incomplete", result.stderr)
+        self.assertIn("unreadable group", result.stderr)
+
+    @unittest.skipIf(os.geteuid() == 0, "root bypasses directory traversal permissions")
+    def test_scan_root_below_an_unsearchable_directory_is_reported(self):
+        denied = self.local_root / "blocked parent"
+        root = denied / "repos"
+        root.mkdir(parents=True)
+        denied.chmod(0)
+        try:
+            result = subprocess.run(
+                [sys.executable, SCRIPT, "--json", "--lang", "en", str(root)],
+                env=self.env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+        finally:
+            denied.chmod(0o700)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("Repository scan incomplete", result.stderr)
+        self.assertIn(str(root), result.stderr)
+
     def test_remote_fetch_failure_keeps_known_remotes(self):
         self._clone_pair()
 
@@ -431,6 +494,7 @@ def make_installer_fixture(source: Path, repo: Path) -> None:
         "install.sh",
         "install-linux.sh",
         "gitmaster_flash.py",
+        "gmf_translations.py",
         "gmf.zsh",
         "tools/install.py",
         "tools/check-zshrc.zsh",

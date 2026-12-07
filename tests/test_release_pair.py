@@ -157,6 +157,7 @@ class ReleaseScriptTests(unittest.TestCase):
         shutil.copy2(SCRIPT, self.repo / "tools" / SCRIPT.name)
         shutil.copy2(SCRIPT.parents[1] / "release.sh", self.repo / "release.sh")
         (self.repo / "gitmaster_flash.py").write_text('print("1.0.0")\n')
+        (self.repo / "gmf_translations.py").write_text("TR = {}\n")
         (self.repo / "tests").mkdir()
         for name in (
             "gmf.zsh",
@@ -192,6 +193,7 @@ class ReleaseScriptTests(unittest.TestCase):
             "build.sh",
             "tools",
             "gitmaster_flash.py",
+            "gmf_translations.py",
             "gmf.zsh",
             "install.sh",
             "install-linux.sh",

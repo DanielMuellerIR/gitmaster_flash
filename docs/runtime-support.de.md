@@ -3,8 +3,8 @@
 [English](runtime-support.md) · [Deutsch](runtime-support.de.md)
 
 Der vollständige Funktionsumfang setzt Python ab 3.9 und Git ab 2.36 auf macOS
-und Linux voraus. Python 3.9 liefert die verwendeten String-Operationen der
-Einzeldatei; Git 2.36 liefert NUL-getrennte Worktree-Registrierungen. Siehe
+und Linux voraus. Python 3.9 liefert die verwendeten String-Operationen.
+Git 2.36 liefert NUL-getrennte Worktree-Registrierungen. Siehe
 [Python-String-API](https://docs.python.org/3.9/library/stdtypes.html#str.removeprefix)
 und [Git-2.36-Worktree-Format](https://git-scm.com/docs/git-worktree/2.36.0).
 Kann älteres Git ein Inventar nicht belegen, erscheint es als nicht verfügbar;

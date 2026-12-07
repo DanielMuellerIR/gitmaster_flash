@@ -99,7 +99,7 @@ gmf --compare before.json after.json
 ```
 
 Local scans and reports can run without curses interaction. SSH comparisons
-stream the same script to the other host, where it needs Python and Git.
+stream the program to the other host, where it needs Python and Git.
 The [CLI guide](docs/cli.md) covers flags, exit codes, file diffs and stashes.
 The [JSON format](docs/json-format.md) describes snapshots and findings.
 

@@ -12,6 +12,9 @@ from early versions are unsupported.
 
 Create a complete snapshot with `gmf --json > snapshot.json`. Add `--fetch` when
 you want a fresh remote measurement; it updates safe remote-tracking refs.
+If the directory walk fails, the command exits with 1 and reports the directory
+and error on stderr. It leaves stdout empty. An empty inventory in a JSON
+snapshot therefore means the scan completed and found no matching repositories.
 
 | Field | Meaning |
 |---|---|

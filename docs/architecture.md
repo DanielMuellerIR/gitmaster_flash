@@ -7,9 +7,10 @@
 The command line and the curses interface share one Python program,
 [gitmaster_flash.py](../gitmaster_flash.py). The program reads Git status,
 refs and configuration into repository records. List output, saved
-snapshots and the TUI use those records. The SSH comparison sends the same
-file to the other machine over standard input, which lets both ends use
-the same version without installing it remotely.
+snapshots and the TUI use those records. The bilingual messages live in
+[gmf_translations.py](../gmf_translations.py). The SSH comparison sends both
+source files over standard input and loads them in the same Python process.
+Both ends run the same source without a remote installation.
 
 Git calls are non-interactive and use captured output, bounded execution
 time and separate process groups. A stopped background fetch cancels that

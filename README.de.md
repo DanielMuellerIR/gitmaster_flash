@@ -102,7 +102,7 @@ gmf --compare before.json after.json
 ```
 
 Lokale Scans und Berichte können ohne curses-Oberfläche laufen. Ein
-SSH-Vergleich überträgt dasselbe Skript an den anderen Rechner, der dafür
+SSH-Vergleich überträgt den Programmcode an den anderen Rechner, der dafür
 Python und Git braucht. Der [CLI-Leitfaden](docs/cli.de.md) beschreibt
 Schalter, Exit-Codes, Datei-Diffs und Stashes.
 Das [JSON-Format](docs/json-format.de.md) dokumentiert Snapshots und Befunde.

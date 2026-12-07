@@ -3,6 +3,13 @@
 This file records selected changes by version. For the full history, see the
 Git log.
 
+## [0.34.4]
+
+- Scans report inaccessible directories and retain the last complete TUI
+  snapshot. CLI scans exit 1 and SSH comparisons exit 2 without a partial result.
+- English and German strings live in a separate module included in the release
+  archive and in the source sent for SSH comparisons.
+
 ## [0.34.3]
 
 ### Fixed

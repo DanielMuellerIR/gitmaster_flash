@@ -1,3 +1,4 @@
+import errno
 import os
 import queue
 import shlex
@@ -1080,6 +1081,32 @@ class BackgroundScanTests(unittest.TestCase):
             messages = self._drain(scan)
         self.assertEqual(messages[-1][0], "failed")
 
+    def test_a_directory_listing_error_fails_before_git_workers_start(self):
+        repo = self.root / "readable"
+        repo.mkdir()
+        (repo / ".git").touch()
+        denied = self.root / "denied directory"
+        denied.mkdir()
+        real_scandir = os.scandir
+
+        def scandir(path):
+            if Path(path) == denied:
+                raise PermissionError(errno.EACCES, "permission denied", str(denied))
+            return real_scandir(path)
+
+        scan = gmf_module.BackgroundScan(self.root, DEFAULT_CONFIG)
+        with (
+            mock.patch.object(os, "scandir", side_effect=scandir),
+            mock.patch.object(gmf_module, "collect_status") as measure,
+        ):
+            scan.start()
+            messages = self._drain(scan)
+        measure.assert_not_called()
+        self.assertEqual(len(messages), 1)
+        kind, error = messages[0]
+        self.assertEqual(kind, "failed")
+        self.assertIn(str(denied), str(error))
+
     def test_stop_ends_the_worker_quickly_even_with_a_slow_git(self):
         repo = self.root / "langsam"
         repo.mkdir()
@@ -1433,6 +1460,25 @@ class TuiBackgroundFetchTests(unittest.TestCase):
         ui.drain_background_scan()
         self.assertIsNone(ui.scan)
         self.assertIn("Netz weg", ui.message)
+
+    def test_incomplete_reload_keeps_last_measurement_and_persistent_warning(self):
+        ui = self._ui(["alpha"])
+        denied = ui.root / "denied directory"
+        error = gmf_module.RepositoryScanError(denied, PermissionError("permission denied"))
+        with (
+            mock.patch.object(gmf_module, "collect_all", side_effect=error),
+            mock.patch("gitmaster_flash.curses.color_pair", return_value=0),
+        ):
+            ui.reload()
+            ui.message = "next action"
+            ui.draw()
+        self.assertEqual([status.rel for status in ui.statuses], ["alpha"])
+        header = next(text for row, text in ui.scr.drawn if row == 0)
+        self.assertIn("Scan incomplete", header)
+        self.assertIn("denied directory", ui.scan_error)
+        ui._finish_scan([self._st("beta")])
+        self.assertEqual([status.rel for status in ui.statuses], ["beta"])
+        self.assertEqual(ui.scan_error, "")
 
     def test_r_starts_one_scan_and_refuses_a_second(self):
         ui = self._ui(["alpha"])

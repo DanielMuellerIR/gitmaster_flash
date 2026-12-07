@@ -26,7 +26,17 @@ def load_baseline(path: Path) -> ModuleType:
         raise ValueError("expected a Python program for --baseline")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
+    # Eine ausgepackte Vergleichsversion soll ihre eigenen Texte laden.
+    directory = str(path.resolve().parent)
+    current_translations = sys.modules.pop("gmf_translations", None)
+    sys.path.insert(0, directory)
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(directory)
+        sys.modules.pop("gmf_translations", None)
+        if current_translations is not None:
+            sys.modules["gmf_translations"] = current_translations
     return module
 
 

@@ -35,11 +35,9 @@ PYTHON_PROBE = dedent("""\
     import json
     import platform
     import sys
-    from pathlib import Path
-
     import gitmaster_flash as g
 
-    source = Path(g.__file__).read_bytes()
+    source = g._ssh_program()
     print(json.dumps(dict(
         python=platform.python_version(),
         system=sys.platform,

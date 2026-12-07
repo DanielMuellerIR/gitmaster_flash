@@ -37,8 +37,10 @@ filter is quietly hiding fifty dirty repositories.
 
 Exit code 0 means everything is clean and in sync, 1 means at least one
 repository needs attention; it is computed over the repositories that passed the
-filter. Without a TTY the tool prints the list instead of
-starting the UI, so a pipe does the sensible thing.
+filter. If a directory cannot be read, the scan stops with exit code 1 and
+reports the path on stderr. It produces no list or JSON snapshot. The TUI
+marks the scan as incomplete and keeps its last complete list. Without a TTY
+the tool runs in list mode.
 
 One further flag exists but is not meant to be typed: `--cd-file` names the file
 the `gmf` shell wrapper reads the selected repository path from. The wrapper
@@ -83,11 +85,12 @@ sync remote — invisible in a pure two-machine comparison, yet usually the numb
 you actually care about. `local` = explainable (different branch checked out,
 dirty working tree). Exit code **0** =
 nothing to report, **1** = findings (note: a `SYNC` line means the machines agree
-with each other, so "identical machines" alone no longer guarantees exit 0),
-**2** = the other machine could not be reached.
+with each other, so "identical machines" alone no longer guarantees exit 0).
+Exit **2** means the comparison could not run, for example because a scan
+failed on either machine or the remote machine could not be reached.
 
 **Requirements:** `ssh HOST` has to work — that's it. gitmaster_flash does **not** need
-to be installed on the other machine: the script is piped over stdin, so the remote
+to be installed on the other machine: the program is piped over stdin, so the remote
 only needs `python3` and `git`, and both sides always run the exact same version (no
 version drift to reason about). Works against Linux too.
 

@@ -3,7 +3,7 @@
 [English](runtime-support.md) · [Deutsch](runtime-support.de.md)
 
 The full feature set targets Python 3.9 or later and Git 2.36 or later on macOS
-and Linux. Python 3.9 supplies the string operations used by the single-file
+and Linux. Python 3.9 supplies the string operations used by the
 program; Git 2.36 supplies NUL-delimited worktree registration output. See the
 [Python string API](https://docs.python.org/3.9/library/stdtypes.html#str.removeprefix)
 and [Git 2.36 worktree format](https://git-scm.com/docs/git-worktree/2.36.0).

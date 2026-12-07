@@ -40,8 +40,10 @@ dreckige Repos versteckt.
 
 Exit-Code 0 heißt: alles sauber und synchron. 1 heißt: mindestens ein Repo
 braucht Aufmerksamkeit; gezählt wird über die Repos, die den Filter passiert
-haben. Ohne TTY gibt das Tool die Liste aus, statt die
-Oberfläche zu starten — in einer Pipe passiert also das Erwartbare.
+haben. Ist ein Ordner nicht lesbar, bricht der Scan mit Exit 1 ab und meldet
+den Pfad auf stderr. Liste und JSON-Snapshot bleiben aus. Die TUI kennzeichnet
+den unvollständigen Scan und behält ihre letzte vollständige Liste. Ohne TTY
+läuft das Tool im Listenmodus.
 
 Einen weiteren Schalter gibt es, er ist aber nicht zum Tippen gedacht:
 `--cd-file` nennt die Datei, aus der der `gmf`-Shell-Wrapper den ausgewählten
@@ -88,10 +90,11 @@ reinen Zwei-Rechner-Vergleich unsichtbar, und doch meist die eigentlich
 interessante Zahl. `lokal` = erklärbar (anderer Branch ausgecheckt, dirty).
 Exit **0** = nichts zu melden, **1** = Befunde (Achtung: bei einer `SYNC`-Zeile
 sind sich die Rechner untereinander einig — „beide Rechner identisch" allein
-garantiert also keinen Exit 0 mehr), **2** = anderer Rechner nicht erreichbar.
+garantiert also keinen Exit 0 mehr). Bei Exit **2** kam kein Vergleich zustande,
+etwa weil eine Suche scheiterte oder der andere Rechner nicht erreichbar war.
 
 **Voraussetzung:** `ssh HOST` muss funktionieren — mehr nicht. gitmaster_flash muss auf
-dem anderen Rechner **nicht** installiert sein: das Skript geht per stdin rüber, drüben
+dem anderen Rechner **nicht** installiert sein: der Programmcode geht per stdin rüber, drüben
 braucht es nur `python3` und `git`. Nebeneffekt: beide Seiten laufen immer in exakt
 derselben Fassung, Versionsdrift ist ausgeschlossen. Funktioniert auch gegen Linux.
 

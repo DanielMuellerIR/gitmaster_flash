@@ -8,9 +8,10 @@ Kommandozeile und curses-Oberfläche verwenden dasselbe Python-Programm,
 [gitmaster_flash.py](../gitmaster_flash.py). Es liest Git-Status, Refs und
 Konfiguration in Datensätze für die einzelnen Repositories ein.
 Listenausgabe, Snapshots und Oberfläche verwenden diese Datensätze.
-Der SSH-Vergleich überträgt dieselbe Datei über die Standardeingabe
-zum anderen Rechner. So verwenden beide Seiten dieselbe Version und
-der andere Rechner benötigt keine Installation.
+Die zweisprachigen Benutzertexte stehen in [gmf_translations.py](../gmf_translations.py).
+Der SSH-Vergleich überträgt beide Programmteile über die Standardeingabe
+zum anderen Rechner und lädt sie dort im selben Python-Prozess. Beide Seiten
+verwenden denselben Quellstand. Der andere Rechner benötigt keine Installation.
 
 Git-Aufrufe laufen ohne Eingabeaufforderungen, mit erfasster Ausgabe,
 Laufzeitgrenzen und eigenen Prozessgruppen. Beim Abbruch eines Fetchs

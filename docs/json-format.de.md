@@ -13,6 +13,9 @@ Nackte Arrays früher Versionen werden nicht unterstützt.
 Ein vollständiger Snapshot entsteht mit `gmf --json > snapshot.json`.
 `--fetch` ergänzt eine neue Remote-Messung und aktualisiert sichere
 Remote-Tracking-Refs.
+Scheitert die Verzeichnissuche, nennt der Befehl den Ordner und den Fehler auf
+stderr und endet mit Exit 1. stdout bleibt leer. Eine leere Repo-Liste im JSON
+steht damit für eine abgeschlossene Suche ohne Treffer.
 
 | Feld | Bedeutung |
 |---|---|
