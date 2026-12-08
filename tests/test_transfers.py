@@ -1138,7 +1138,9 @@ class RemoteSecurityTests(unittest.TestCase):
         )
         for spelling, equivalent in examples:
             with self.subTest(address=spelling):
-                self.assertEqual(canonical_remote_target(spelling), canonical_remote_target(equivalent))
+                self.assertEqual(
+                    canonical_remote_target(spelling), canonical_remote_target(equivalent)
+                )
                 self.assertEqual(display_remote_url(spelling), spelling)
                 self.assertTrue(gmf_module._argv_safe_remote_url(spelling))
                 self.assertTrue(gmf_module._argv_safe_remote_url(equivalent))

@@ -303,7 +303,9 @@ class DiffModeTests(DiffModeFixture):
         for mode in g.DIFF_MODES:
             output = io.StringIO()
             with redirect_stdout(output):
-                result = g.main([str(self.repo), "--file-diff", "missing.txt", "--diff-mode", mode, "--json"])
+                result = g.main(
+                    [str(self.repo), "--file-diff", "missing.txt", "--diff-mode", mode, "--json"]
+                )
             self.assertEqual(result, 0, mode)
             self.assertEqual(json.loads(output.getvalue())["diff"], "")
         for path in (

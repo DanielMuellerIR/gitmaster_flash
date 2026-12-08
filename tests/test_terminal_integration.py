@@ -335,6 +335,7 @@ class DisplayAndIntegrationSafetyTests(unittest.TestCase):
             ui = TUI(Screen(), Path(temp), DEFAULT_CONFIG, None)
             ui.statuses = [RepoStatus(path=path, rel="unsafe")]
             with mock.patch("builtins.print") as printed:
+
                 def wrapper(entrypoint):
                     target = entrypoint(ui.scr)
                     printed.assert_not_called()

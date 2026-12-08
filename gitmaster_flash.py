@@ -175,7 +175,6 @@ NULLABLE_CONFIG_TYPES = {"lang": str}
 UI_LANG = "en"  # von main() gesetzt; Tests nutzen die englische Basis.
 
 
-
 def t(key: str, **kw) -> str:
     entry = TR.get(key, {})
     s = entry.get(UI_LANG) or entry.get("en") or key
@@ -7083,7 +7082,8 @@ def snapshot_limitations(payload: dict, side: str, other: dict | None = None) ->
     }
     if other is not None:
         measured = {
-            repo["rel"] for repo in other["repos"]
+            repo["rel"]
+            for repo in other["repos"]
             if "submodules" in repo and not repo.get("submodules_error")
         }
         counts["submodule_path_identity_unknown"] = sum(
@@ -8290,8 +8290,10 @@ class TUI:
                 safe_addstr(self.scr, h - 5, context_x, text, color_attr(pair, False))
                 context_x += cell_width(terminal_text(text))
 
-        note = self.message or self.scan_error or (
-            measurement_summary(self.current()) if self.current() else ""
+        note = (
+            self.message
+            or self.scan_error
+            or (measurement_summary(self.current()) if self.current() else "")
         )
         safe_addstr(self.scr, h - 4, 1, note, curses.color_pair(C_YELLOW))
         # Footer dreizeilig, damit auch in schmalen Fenstern nichts abgeschnitten wird.
@@ -9950,7 +9952,9 @@ class TUI:
             elif files and ch in (10, 13, curses.KEY_ENTER, curses.KEY_RIGHT):
                 entry = files[sel]
                 try:
-                    ok, text = file_diff(st.path, entry.code, entry.path, self.cfg["git_timeout"], mode)
+                    ok, text = file_diff(
+                        st.path, entry.code, entry.path, self.cfg["git_timeout"], mode
+                    )
                 except (GitReadError, OSError) as exc:
                     ok, text = False, str(exc)
                 if not ok:
