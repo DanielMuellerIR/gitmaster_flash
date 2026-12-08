@@ -121,17 +121,17 @@ class MeasurementRefreshTests(unittest.TestCase):
 
     def test_legacy_payload_is_accepted_and_malformed_timestamps_are_rejected(self):
         payload = {"version": gmf.__version__, "repos": [gmf.status_dict(self.status())]}
-        self.assertTrue(gmf._valid_remote_payload(payload))
+        self.assertIsNone(gmf._snapshot_schema_error(payload))
         repo = payload["repos"][0]
         repo.pop("measured_at")
         repo["remotes"][0].pop("fetched_at")
-        self.assertTrue(gmf._valid_remote_payload(payload))
+        self.assertIsNone(gmf._snapshot_schema_error(payload))
         for bad in (None, 3, [], "tomorrow", "2026-01-01T00:00:00"):
             repo["measured_at"] = bad
-            self.assertFalse(gmf._valid_remote_payload(payload), repr(bad))
+            self.assertIsNotNone(gmf._snapshot_schema_error(payload), repr(bad))
         repo["measured_at"] = ""
         repo["remotes"][0]["fetched_at"] = False
-        self.assertFalse(gmf._valid_remote_payload(payload))
+        self.assertIsNotNone(gmf._snapshot_schema_error(payload))
 
     def test_age_handles_unknown_old_and_future_measurements(self):
         self.assertEqual(gmf.measurement_age(""), "unknown")

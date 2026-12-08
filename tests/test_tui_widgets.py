@@ -791,6 +791,27 @@ class TuiFilterTests(unittest.TestCase):
             ui.draw()
         self.assertTrue(any("gibtsnicht" in text for _, text in ui.scr.drawn[1:]))
 
+    def test_incomplete_scan_distinguishes_unavailable_and_empty_inventories(self):
+        ui = self._ui([])
+        error = gmf_module.RepositoryScanError(ui.root, PermissionError("fixture"))
+        with (
+            mock.patch.object(gmf_module, "collect_all", side_effect=[error, [], error]),
+            mock.patch("gitmaster_flash.curses.color_pair", return_value=0),
+        ):
+            ui.reload()
+            ui.draw()
+            first = "\n".join(text for _, text in ui.scr.drawn)
+            self.assertNotIn(gmf_module.t("hdr_clean"), first)
+            self.assertIn(gmf_module.t("scan_no_inventory"), first)
+            ui.scr.drawn.clear()
+            ui.filter_query = "gibtsnicht"
+            ui.reload()
+            ui.reload()
+            ui.draw()
+            later = "\n".join(text for _, text in ui.scr.drawn)
+            self.assertNotIn(gmf_module.t("scan_no_inventory"), later)
+            self.assertIn(gmf_module.t("filter_no_match"), later)
+
     def test_the_selection_follows_the_real_path_not_the_display_name(self):
         """Zwei Ordner, die sich nur in NFC/NFD unterscheiden, tragen dasselbe `rel`.
 

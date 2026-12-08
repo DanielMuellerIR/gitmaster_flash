@@ -29,6 +29,7 @@ Die Marke ist der ganze Status, auf ein Feld eingedampft:
 | ⚠ | Merge-Konflikt |
 | ↻ | laufender Git-Vorgang (Merge, Rebase, Cherry-Pick, Revert, Sequenz oder Bisect) |
 | ⚑ | Stash vorhanden |
+| On | n Submodule brauchen Prüfung |
 | ↑n / ↓n | vor/zurück gegenüber dem Sync-Remote |
 | Bn | n weitere lokale Branches brauchen Prüfung |
 | ⇅ | divergiert (gleichzeitig vor und zurück) |
@@ -37,7 +38,7 @@ Die Marke ist der ganze Status, auf ein Feld eingedampft:
 | ? | kein Sync-Remote, kein Remote-Branch oder detached HEAD |
 
 Treffen mehrere Zustände zu, zeigt die Marke den dringendsten: zuerst `✘`, dann
-`⚠`, `↻`, `●`, `⚑`, den Abstand zum Sync-Remote, weitere Branches und schließlich `?`. Ein offener
+`⚠`, `↻`, `●`, `⚑`, Submodule, den Abstand zum Sync-Remote, weitere Branches, `G` und schließlich `?`. Ein offener
 Git-Vorgang braucht auch bei sauberem Arbeitsbaum Aufmerksamkeit. Rot steht für
 Fehler, Konflikt, lokale Änderung, fehlende eingehende Commits oder divergente private Synchronisation;
 Gelb für Stash, ausgehende Commits oder eine fehlende Sync-Beziehung; das grüne
@@ -259,7 +260,7 @@ Weil gmf für die Übersicht da ist, sagt die Kopfzeile durchgehend, was
 ausgeblendet ist:
 
 ```text
- gitmaster_flash 0.34.4 · ~/git · 3/61 Repos · Filter „api“ · 2 zu prüfen (+7 ausgeblendet)
+ gitmaster_flash 0.34.5 · ~/git · 3/61 Repos · Filter „api“ · 2 zu prüfen (+7 ausgeblendet)
 ```
 
 `3/61` ist der sichtbare Anteil, und `+7 ausgeblendet` zählt die vom Filter

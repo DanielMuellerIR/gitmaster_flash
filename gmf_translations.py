@@ -826,10 +826,6 @@ TR = {
         "de": "(Tipp: Shell-Wrapper `gmf` aus gmf.zsh installieren, "
         "dann landet man automatisch dort.)",
     },
-    "linux_description": {
-        "en": "Install the Linux shell wrapper in your user account.",
-        "de": "Linux-Shell-Wrapper im Benutzerkonto einrichten.",
-    },
     "linux_shell_help": {
         "en": "target shell; auto uses $SHELL",
         "de": "Ziel-Shell; auto verwendet $SHELL",
@@ -877,14 +873,6 @@ TR = {
     "linux_tests_failed": {
         "en": "Self-tests failed; not installing.",
         "de": "Selbsttests fehlgeschlagen; keine Installation.",
-    },
-    "linux_check_ok": {
-        "en": "CHECK OK: Linux / {shell}; no files installed.",
-        "de": "CHECK OK: Linux / {shell}; keine Dateien installiert.",
-    },
-    "linux_installed": {
-        "en": "Installed gmf for {shell}: {p}",
-        "de": "gmf für {shell} eingerichtet: {p}",
     },
     "linux_activate": {
         "en": "Open a new terminal, or run: {command}",

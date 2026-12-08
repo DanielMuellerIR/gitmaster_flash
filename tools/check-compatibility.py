@@ -90,6 +90,9 @@ def main(argv=None) -> int:
                 PYTHONDONTWRITEBYTECODE="1",
                 PATH=str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
             )
+            env["PYTHONPATH"] = os.pathsep.join(
+                part for part in (str(ROOT), env.get("PYTHONPATH")) if part
+            )
             for python in pythons:
                 python_link = bin_dir / "python3"
                 if python_link.is_symlink():

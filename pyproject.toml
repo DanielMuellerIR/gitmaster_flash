@@ -13,5 +13,12 @@ select = ["E4", "E7", "E9", "F", "I"]
 
 [tool.mypy]
 python_version = "3.9"
-files = ["gitmaster_flash.py", "tools", "docs/make-screens.py"]
+files = [
+    "gitmaster_flash.py",
+    "gmf_comparison.py",
+    "gmf_text.py",
+    "gmf_translations.py",
+    "tools",
+    "docs/make-screens.py",
+]
 incremental = false

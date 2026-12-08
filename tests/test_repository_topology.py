@@ -74,7 +74,7 @@ class WorktreeTests(TopologyFixture):
         self.assertEqual(main.branch, "main")
         self.assertEqual(other.branch, "topic")
         self.assertEqual(len(main.worktrees), 2)
-        self.assertTrue(g._valid_remote_payload(g.make_snapshot(self.root, [main, other])))
+        self.assertIsNone(g._snapshot_schema_error(g.make_snapshot(self.root, [main, other])))
         text = "\n".join(g.worktree_lines(main, [main, other]))
         self.assertIn("draft", " ".join(entry.path for entry in other.files))
         self.assertIn("U:1", text)
@@ -141,7 +141,7 @@ class WorktreeTests(TopologyFixture):
         self.assertEqual(status.worktrees_error, "")
         self.assertTrue(any(entry.bare for entry in status.worktrees))
         self.assertTrue(any(entry.is_current and entry.detached for entry in status.worktrees))
-        self.assertTrue(g._valid_remote_payload(g.make_snapshot(self.root, [status])))
+        self.assertIsNone(g._snapshot_schema_error(g.make_snapshot(self.root, [status])))
 
     def test_unborn_worktree_and_control_characters_are_preserved(self):
         unborn = self.root / "unborn \r\n"
@@ -217,7 +217,7 @@ class SubmoduleTests(TopologyFixture):
         self.assertFalse(module.content_dirty)
         self.assertTrue(status.clean_and_synced)
         self.assertEqual(before, g.read_index_entries(self.repo, 10))
-        self.assertTrue(g._valid_remote_payload(g.make_snapshot(self.root, [status])))
+        self.assertIsNone(g._snapshot_schema_error(g.make_snapshot(self.root, [status])))
 
     def test_ignore_settings_cannot_hide_module_contents_and_c_does_not_commit_them(self):
         self.add_module()
@@ -355,7 +355,7 @@ class SubmoduleTests(TopologyFixture):
             status = self.status()
         self.assertIn("HEAD changed", status.submodules[0].error)
         self.assertEqual(status.submodules_error, "")
-        self.assertTrue(g._valid_remote_payload(g.make_snapshot(self.root, [status])))
+        self.assertIsNone(g._snapshot_schema_error(g.make_snapshot(self.root, [status])))
 
     def test_active_child_operation_without_file_changes_stays_actionable(self):
         self.add_module()
@@ -381,7 +381,7 @@ class SubmoduleTests(TopologyFixture):
         entry = next(entry for entry in status.files if entry.path == "deps/lib")
         self.assertTrue(g.committable_against_head(entry, module))
         self.assertIn("replaced by a file", "\n".join(g.submodule_lines(status)))
-        self.assertTrue(g._valid_remote_payload(g.make_snapshot(self.root, [status])))
+        self.assertIsNone(g._snapshot_schema_error(g.make_snapshot(self.root, [status])))
 
     def test_saved_comparison_reports_module_state_locally_and_legacy_limits(self):
         self.add_module()
@@ -416,7 +416,7 @@ class SubmoduleTests(TopologyFixture):
         ):
             broken = copy.deepcopy(payload)
             broken["repos"][0]["submodules"][0][key] = value
-            self.assertFalse(g._valid_remote_payload(broken), key)
+            self.assertIsNotNone(g._snapshot_schema_error(broken), key)
 
     def test_o_key_is_read_only_and_file_rows_name_the_module(self):
         self.add_module()
@@ -461,7 +461,7 @@ class SubmoduleTests(TopologyFixture):
         ui.dispatch_action("C")
         self.assertEqual(ui.message, g.t("commit_conflicts"))
         self.assertIn("Index stages", "\n".join(g.submodule_lines(status)))
-        self.assertTrue(g._valid_remote_payload(g.make_snapshot(self.root, [status])))
+        self.assertIsNone(g._snapshot_schema_error(g.make_snapshot(self.root, [status])))
 
     def test_removed_module_is_still_known_from_parent_head(self):
         self.add_module()
@@ -497,7 +497,7 @@ class SubmoduleTests(TopologyFixture):
         self.assertTrue(status.submodules[0].initialized)
         self.assertNotIn("\r", "\n".join(g.submodule_lines(status)))
         self.assertIn("\\r\\n", "\n".join(g.submodule_lines(status)))
-        self.assertTrue(g._valid_remote_payload(g.make_snapshot(self.root, [status])))
+        self.assertIsNone(g._snapshot_schema_error(g.make_snapshot(self.root, [status])))
 
     def test_custom_module_update_command_is_never_run(self):
         self.add_module()

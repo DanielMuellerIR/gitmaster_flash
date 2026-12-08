@@ -167,7 +167,6 @@ def check_definitions(content: bytes) -> None:
     definitions = (
         rb"(?:function[ \t]+)?" + quoted_name + rb"[ \t]*\([ \t]*\)",
         rb"function[ \t]+(?:--[ \t]+)?" + quoted_name + rb"(?=[ \t;{(]|$)",
-        rb"alias[ \t]+(?:[^;\n]*[ \t])?['\"]?" + name + rb"(?:['\"])?[= \t]",
         rb"(?:unfunction|unset[ \t]+-f)[ \t]+(?:--[ \t]+)?" + quoted_name + rb"(?=[ \t;]|$)",
         rb"disable[ \t]+(?:source|\.)\b",
     )
@@ -175,6 +174,24 @@ def check_definitions(content: bytes) -> None:
         re.search(STARTUP_COMMAND + definition, content, re.MULTILINE) for definition in definitions
     ):
         raise ValueError(g.t("linux_registration_conflict"))
+
+
+def check_alias_definitions(content: bytes, shell: str) -> None:
+    # Nur ein ungeschütztes # am Wortanfang beginnt einen Kommentar.
+    # shlex entfernt Quotes, würde # aber auch mitten im Wort abschneiden.
+    word = rb"""(?!#)(?:'[^'\n]*'|"(?:\\.|[^"\\\n])*"|\\.|[^'"\\;|&() \t\n])+"""
+    arguments = rb"((?:" + word + rb"(?:[ \t]+" + word + rb")*)?)(?:[ \t]*#[^\n]*)?"
+    for alias in re.finditer(STARTUP_COMMAND + rb"alias[ \t]+" + arguments, content, re.MULTILINE):
+        lexer = shlex.shlex(os.fsdecode(alias.group(1)), posix=True)
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        words = [word for word in lexer if not word.startswith("-")]
+        if shell == "fish":
+            names = [words[0].partition("=")[0]] if words else []
+        else:
+            names = [word.partition("=")[0] for word in words if "=" in word]
+        if set(names) & {"gmf", "source", "."}:
+            raise ValueError(g.t("linux_registration_conflict"))
 
 
 def check_errexit(content: bytes, shell: str) -> None:
@@ -195,6 +212,7 @@ def check_bashrc(content: bytes, installed_block: bytes | None) -> None:
     if b"<<" in active:
         raise ValueError(g.t("linux_complex_rc"))
     check_definitions(active)
+    check_alias_definitions(active, "bash")
     check_errexit(active, "bash")
     if re.search(rb"(?m)^[ \t]*[^#\n]*(?:source|\.)[ \t]+[^\n]*gmf\.(?:zsh|bash)", active):
         raise ValueError(g.t("linux_registration_conflict"))
@@ -230,6 +248,7 @@ def run_zsh_checker(*args: str, content: bytes = b"") -> subprocess.CompletedPro
 def check_zshrc(content: bytes, wrapper: Path, legacy: Path) -> Path | None:
     active = active_lines(content)
     check_definitions(active)
+    check_alias_definitions(active, "zsh")
     check_errexit(active, "zsh")
     result = run_zsh_checker(str(wrapper), str(legacy), shlex.quote(str(legacy)), content=content)
     if result.returncode == 2:
@@ -251,6 +270,7 @@ def check_fish_config(config: Path) -> None:
         except FileNotFoundError:
             continue
         check_definitions(content)
+        check_alias_definitions(content, "fish")
         if re.search(
             STARTUP_COMMAND + rb"(?:set[ \t]+[^;\n]*\bfish_function_path\b|exit\b)",
             content,
@@ -381,6 +401,9 @@ def main(argv: list[str] | None = None) -> int:
         prerequisites(shell)
         print(g.t("linux_testing"), flush=True)
         environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        environment["PYTHONPATH"] = os.pathsep.join(
+            part for part in (str(ROOT), environment.get("PYTHONPATH")) if part
+        )
         result = subprocess.run(
             [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-q"],
             cwd=ROOT,

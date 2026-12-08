@@ -225,7 +225,7 @@ class SnapshotContractTests(unittest.TestCase):
         for bad in (0, 2, "1", True, None):
             broken = copy.deepcopy(payload)
             broken["schema_version"] = bad
-            self.assertFalse(g._valid_remote_payload(broken))
+            self.assertIsNotNone(g._snapshot_schema_error(broken))
 
     def test_offline_comparison_reads_only_files_and_reports_measurement_metadata(self):
         payload = self.snapshot()
@@ -317,16 +317,16 @@ class SnapshotContractTests(unittest.TestCase):
         payload = self.snapshot([self.status(remotes=[g.RemoteStatus("origin")])])
         broken = copy.deepcopy(payload)
         broken["repos"][0]["ahead"] = -1
-        self.assertFalse(g._valid_remote_payload(broken))
+        self.assertIsNotNone(g._snapshot_schema_error(broken))
         broken = copy.deepcopy(payload)
         broken["repos"][0]["remotes"].append(copy.deepcopy(broken["repos"][0]["remotes"][0]))
-        self.assertFalse(g._valid_remote_payload(broken))
+        self.assertIsNotNone(g._snapshot_schema_error(broken))
         broken = copy.deepcopy(payload)
         broken["filter"] = {"query": "", "matches": 1, "total": 5}
-        self.assertFalse(g._valid_remote_payload(broken))
+        self.assertIsNotNone(g._snapshot_schema_error(broken))
         broken["filter"]["query"] = "api"
         broken["view"] = {"id": "all", "matches": 1, "total": 6, "hidden_attention": 0}
-        self.assertFalse(g._valid_remote_payload(broken))
+        self.assertIsNotNone(g._snapshot_schema_error(broken))
 
     def test_schema_error_identifies_a_nested_field_without_echoing_input(self):
         payload = self.snapshot(
@@ -371,7 +371,7 @@ class SnapshotContractTests(unittest.TestCase):
         text = '{"version":"x","repos":[],"extra":[1e308,-1e308,1e-999]}'
         parsed = g.parse_snapshot_json(text)
         self.assertEqual(parsed["extra"], [1e308, -1e308, 0.0])
-        self.assertTrue(g._valid_remote_payload(parsed))
+        self.assertIsNone(g._snapshot_schema_error(parsed))
 
     def test_file_size_invalid_utf8_and_bom_are_handled(self):
         path = self.file("snapshot.json", self.snapshot())
@@ -382,7 +382,7 @@ class SnapshotContractTests(unittest.TestCase):
         with self.assertRaises(UnicodeError):
             g.load_snapshot(path)
         path.write_bytes(b"\xef\xbb\xbf" + json.dumps(self.snapshot()).encode())
-        self.assertTrue(g._valid_remote_payload(g.load_snapshot(path)))
+        self.assertIsNone(g._snapshot_schema_error(g.load_snapshot(path)))
 
     def test_ssh_boundary_rejects_duplicate_keys_too(self):
         result = subprocess.CompletedProcess([], 0, '{"version":"a","version":"b","repos":[]}', "")

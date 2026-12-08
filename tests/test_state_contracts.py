@@ -88,11 +88,11 @@ class StateContractTests(unittest.TestCase):
 
     def test_payload_rejects_malformed_commit_and_operation(self):
         payload = {"version": "test", "repos": [{"rel": "x", "head_oid": "bad"}]}
-        self.assertFalse(gmf._valid_remote_payload(payload))
+        self.assertIsNotNone(gmf._snapshot_schema_error(payload))
         payload["repos"][0] = {"rel": "x", "operation": ["merge"]}
-        self.assertFalse(gmf._valid_remote_payload(payload))
+        self.assertIsNotNone(gmf._snapshot_schema_error(payload))
         payload["repos"][0] = {"rel": "x", "head_oid": None, "operation": ""}
-        self.assertTrue(gmf._valid_remote_payload(payload))
+        self.assertIsNone(gmf._snapshot_schema_error(payload))
 
     def test_operation_markers_share_one_rule_with_preflight(self):
         repo, _ = gmf._demo_repo(self.root, "project")

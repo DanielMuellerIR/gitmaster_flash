@@ -100,6 +100,26 @@ raise SystemExit(int(os.environ.get('GMF_TEST_RC', '0')))
         self.assertEqual(rc.read_bytes(), original)
         self.assertFalse((self.config / "gitmaster_flash/shell/gmf.bash").exists())
 
+    def test_alias_values_are_not_mistaken_for_shell_definitions(self):
+        rc = self.home / ".bashrc"
+        original = (
+            b'alias ga="git add . && git status"; alias reload="builtin source ~/.bashrc"\n'
+            b"alias first=foo#bar # gmf=echo; alias source=echo\n"
+        )
+        rc.write_bytes(original)
+        self.install()
+        self.assertTrue(rc.read_bytes().startswith(original))
+
+        for shell, alias in (
+            ("bash", b"alias first='echo a' gmf='echo b'"),
+            ("bash", b"alias first=foo#bar gmf=echo"),
+            ("zsh", b"alias -g -- 'gmf=echo b'"),
+            ("fish", b"alias --save gmf 'echo b'"),
+        ):
+            with self.subTest(shell=shell):
+                with self.assertRaises(ValueError):
+                    installer.check_alias_definitions(alias, shell)
+
     def test_printed_activation_command_uses_the_exact_path(self):
         wrapper = self.home / "wrapper\nquote'backslash\\\n"
         wrapper.write_text("printf '%s' 'activated'\n")

@@ -335,7 +335,21 @@ class DisplayAndIntegrationSafetyTests(unittest.TestCase):
             ui = TUI(Screen(), Path(temp), DEFAULT_CONFIG, None)
             ui.statuses = [RepoStatus(path=path, rel="unsafe")]
             with mock.patch("builtins.print") as printed:
-                self.assertTrue(ui.action_cd_and_quit())
+                def wrapper(entrypoint):
+                    target = entrypoint(ui.scr)
+                    printed.assert_not_called()
+                    return target
+
+                with (
+                    mock.patch.object(gmf_module, "TUI", return_value=ui),
+                    mock.patch.object(gmf_module, "load_config", return_value=DEFAULT_CONFIG),
+                    mock.patch.object(gmf_module, "init_colors"),
+                    mock.patch.object(sys, "stdout") as stdout,
+                    mock.patch.object(gmf_module.curses, "wrapper", side_effect=wrapper),
+                    mock.patch.object(ui, "run", side_effect=ui.action_cd_and_quit),
+                ):
+                    stdout.isatty.return_value = True
+                    self.assertEqual(gmf_module.main([temp]), 0)
 
             command = printed.call_args_list[0].args[0].strip()
             self.assertNotIn("\x1b", command)

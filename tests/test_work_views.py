@@ -261,11 +261,11 @@ class WorkViewTests(unittest.TestCase):
 
     def test_json_boolean_extensions_are_checked(self):
         data = {"version": g.__version__, "repos": [g.status_dict(self.status())]}
-        self.assertTrue(g._valid_remote_payload(data))
+        self.assertIsNone(g._snapshot_schema_error(data))
         for key in ("sync_clean", "publication_pending"):
             broken = copy.deepcopy(data)
             broken["repos"][0][key] = "yes"
-            self.assertFalse(g._valid_remote_payload(broken))
+            self.assertIsNotNone(g._snapshot_schema_error(broken))
 
     def test_proven_unsafe_remote_configuration_needs_attention(self):
         remote = self.remote(fetch_refspec_fingerprint="known", fetch_refspecs_safe=False)

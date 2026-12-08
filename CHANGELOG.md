@@ -3,6 +3,16 @@
 This file records selected changes by version. For the full history, see the
 Git log.
 
+## [0.34.5]
+
+- Remote checks use a shared address parser for SSH shorthand, IPv6 and URL
+  syntax. Blocked endpoints still have fingerprints for comparisons.
+- Failed root lookups in SSH comparisons exit 2. File, worktree and stash
+  views handle changed or inaccessible entries without losing the main view.
+- Direct terminal use prints the selected repository after leaving the
+  alternate screen. The installer accepts ordinary aliases in startup files
+  and works with Python's safe path enabled.
+
 ## [0.34.4]
 
 - Scans report inaccessible directories and retain the last complete TUI

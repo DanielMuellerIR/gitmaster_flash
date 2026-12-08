@@ -48,7 +48,7 @@ class ScanConsistencyTests(unittest.TestCase):
         self.assertFalse(status.sync_clean)
         self.assertEqual(g.compact_mark(status)[0], "✘")
         payload = {"version": g.__version__, "repos": [g.status_dict(status)]}
-        self.assertTrue(g._valid_remote_payload(payload))
+        self.assertIsNone(g._snapshot_schema_error(payload))
         findings = g.diff_findings(
             {"version": g.__version__, "repos": [before]}, payload, "here", "there"
         )

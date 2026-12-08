@@ -90,7 +90,7 @@ class PackageIntegrationTests(unittest.TestCase):
         self.assertEqual(len(modules), 2)
         self.assertEqual(modules[0]["path"], modules[1]["path"])
         self.assertNotEqual(modules[0]["path_key"], modules[1]["path_key"])
-        self.assertTrue(g._valid_remote_payload(payload))
+        self.assertIsNone(g._snapshot_schema_error(payload))
         for module in modules:
             raw = bytes.fromhex(module["path_key"]).decode("utf-8", "surrogateescape")
             self.assertEqual(g.terminal_text(raw), module["path"])
@@ -131,7 +131,7 @@ class PackageIntegrationTests(unittest.TestCase):
         members = g.status_dict(status)["worktree_family"]["members"]
         self.assertEqual(len(members), 3)
         self.assertEqual(len({entry["path_key"] for entry in members}), 3)
-        self.assertTrue(g._valid_remote_payload(g.make_snapshot(self.root, [status])))
+        self.assertIsNone(g._snapshot_schema_error(g.make_snapshot(self.root, [status])))
         shown = "\n".join(g.worktree_lines(status, [status]))
         self.assertIn("line\\nname", shown)
         self.assertIn("line\\\\nname", shown)
@@ -162,7 +162,7 @@ class PackageIntegrationTests(unittest.TestCase):
         legacy = copy.deepcopy(current)
         legacy["repos"][0]["submodules"] = legacy["repos"][0]["submodules"][:1]
         legacy["repos"][0]["submodules"][0].pop("path_key")
-        self.assertTrue(g._valid_remote_payload(legacy))
+        self.assertIsNone(g._snapshot_schema_error(legacy))
         findings = g.diff_findings(legacy, current, "here", "there")
         self.assertFalse(any(row["type"] == "submodule_state" for row in findings))
         limits = g.snapshot_limitations(legacy, "here", current)
@@ -191,7 +191,7 @@ class PackageIntegrationTests(unittest.TestCase):
         current = self.snapshot()
         legacy = copy.deepcopy(current)
         legacy["repos"][0]["submodules"][0].pop("path_key")
-        self.assertTrue(g._valid_remote_payload(legacy))
+        self.assertIsNone(g._snapshot_schema_error(legacy))
         self.assertFalse(
             any(
                 row["type"] == "submodule_state"
@@ -223,10 +223,10 @@ class PackageIntegrationTests(unittest.TestCase):
             with self.subTest(value=value):
                 broken = copy.deepcopy(payload)
                 broken["repos"][0]["submodules"][0]["path_key"] = value
-                self.assertFalse(g._valid_remote_payload(broken))
+                self.assertIsNotNone(g._snapshot_schema_error(broken))
         broken = copy.deepcopy(payload)
         broken["repos"][0]["submodules"].append(copy.deepcopy(broken["repos"][0]["submodules"][0]))
-        self.assertFalse(g._valid_remote_payload(broken))
+        self.assertIsNotNone(g._snapshot_schema_error(broken))
 
     def test_path_labels_distinguish_literal_escapes_without_changing_commands(self):
         for control, literal in (
@@ -343,7 +343,7 @@ class PackageIntegrationTests(unittest.TestCase):
         self.assertEqual([path for path in staged if path], ["z-foreign.txt"])
         self.assertIn("+changed", g.file_diff(self.repo, "M", literal, 10, "unstaged")[1])
         after = self.snapshot()
-        self.assertTrue(g._valid_remote_payload(after))
+        self.assertIsNone(g._snapshot_schema_error(after))
         output = io.StringIO()
         with redirect_stdout(output):
             code = g.print_comparison(before, after, "before", "after", as_json=True, offline=True)

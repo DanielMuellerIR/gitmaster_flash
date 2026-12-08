@@ -1129,6 +1129,20 @@ class ShallowCloneTransferTests(unittest.TestCase):
 
 
 class RemoteSecurityTests(unittest.TestCase):
+    def test_scp_host_spelling_is_consistent_across_parsing_and_display(self):
+        examples = (
+            ("git@[example.invalid]:org/repo.git", "git@example.invalid:org/repo.git"),
+            ("[git@example.invalid]:org/repo.git", "git@example.invalid:org/repo.git"),
+            ("[example.invalid]:repo.git", "example.invalid:repo.git"),
+            ("git@[2001:db8::1]:org/repo.git", "ssh://git@[2001:db8::1]/org/repo.git"),
+        )
+        for spelling, equivalent in examples:
+            with self.subTest(address=spelling):
+                self.assertEqual(canonical_remote_target(spelling), canonical_remote_target(equivalent))
+                self.assertEqual(display_remote_url(spelling), spelling)
+                self.assertTrue(gmf_module._argv_safe_remote_url(spelling))
+                self.assertTrue(gmf_module._argv_safe_remote_url(equivalent))
+
     def test_endpoint_fingerprint_omits_credentials_query_and_git_suffix(self):
         a = canonical_remote_target("https://user:secret@example.com/org/repo.git?token=x")
         b = canonical_remote_target("https://example.com/org/repo")

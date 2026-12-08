@@ -150,7 +150,7 @@ class BranchInventoryTests(unittest.TestCase):
     def test_malformed_inventory_payload_is_rejected(self):
         payload = self.payload(self.status())
         payload["repos"][0]["branches"][0]["oid"] = "short"
-        self.assertFalse(gmf._valid_remote_payload(payload))
+        self.assertIsNotNone(gmf._snapshot_schema_error(payload))
 
     def test_ref_change_during_counting_is_not_reported_as_a_complete_inventory(self):
         self.topic()
@@ -196,7 +196,7 @@ class BranchInventoryTests(unittest.TestCase):
             + b"".join(oid + b" refs/heads/" + name + b"\n" for name in names)
         )
         payload = self.payload(self.status())
-        self.assertTrue(gmf._valid_remote_payload(payload))
+        self.assertIsNone(gmf._snapshot_schema_error(payload))
         text = json.dumps(payload, ensure_ascii=False)
         text.encode("utf-8")
         self.assertEqual(len(payload["repos"][0]["branches"]), 3)
@@ -218,7 +218,7 @@ class BranchInventoryTests(unittest.TestCase):
         status = gmf.collect_status(repo, self.root, self.cfg)
         payload = self.payload(status)
         self.assertEqual(len(payload["repos"][0]["branches"][0]["oid"]), 64)
-        self.assertTrue(gmf._valid_remote_payload(payload))
+        self.assertIsNone(gmf._snapshot_schema_error(payload))
 
     def test_inventory_error_does_not_invent_missing_branches(self):
         good = self.payload(self.status())

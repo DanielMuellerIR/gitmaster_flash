@@ -28,6 +28,7 @@ The mark is the whole status, condensed into one field:
 | ⚠ | merge conflict |
 | ↻ | Git operation in progress (merge, rebase, cherry-pick, revert, sequence or bisect) |
 | ⚑ | stash present |
+| On | n submodules need review |
 | ↑n / ↓n | ahead of / behind the sync remote |
 | Bn | n other local branches need review |
 | ⇅ | diverged (both ahead and behind) |
@@ -36,7 +37,7 @@ The mark is the whole status, condensed into one field:
 | ? | no sync remote, no remote branch, or detached HEAD |
 
 When several states apply, the mark shows the most urgent one: `✘`, then `⚠`,
-`↻`, `●`, `⚑`, the sync distance, other branches, and finally `?`. A pending Git operation needs
+`↻`, `●`, `⚑`, submodules, the sync distance, other branches, `G`, and finally `?`. A pending Git operation needs
 attention even when its working tree is clean. Red means an error, conflict,
 local change, missing incoming commits or divergent private synchronization; yellow marks a stash,
 outgoing commits or missing sync relationship; green `✔` means clean and
@@ -236,7 +237,7 @@ Because gmf exists to give you the overview, the header keeps saying what is
 hidden:
 
 ```text
- gitmaster_flash 0.34.4 · ~/git · 3/61 repos · filter “api” · 2 to review (+7 hidden)
+ gitmaster_flash 0.34.5 · ~/git · 3/61 repos · filter “api” · 2 to review (+7 hidden)
 ```
 
 `3/61` is how much you see, and `+7 hidden` counts the repositories the filter

@@ -1,6 +1,7 @@
 """Remote-Konfiguration aus echten Git-Repos ohne Netz lesen."""
 
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -93,11 +94,45 @@ class RemoteConfigurationTests(unittest.TestCase):
         g._dgit(self.repo, "remote", "add", "origin", "../remote.git")
         g._dgit(self.repo, "config", "remote.other.url", "\n")
 
-        with self.assertRaises(g.GitReadError):
-            g.read_remote_configs(self.repo, g.DEFAULT_CONFIG)
+        remotes = g.read_remote_configs(self.repo, g.DEFAULT_CONFIG)
+        broken = remotes["other"]
+        self.assertEqual(broken.fetch_invalid_reason, "unsafe_url")
+        self.assertEqual(broken.fetch_urls, ["\n"])
+        fingerprints = g.endpoint_fingerprints(broken.fetch_urls, broken.fetch_targets)
+        self.assertNotEqual(fingerprints, g.endpoint_fingerprints(["other\n"], []))
+        self.assertEqual(len(fingerprints), 1)
         remote = g.read_remote_config_or_none(self.repo, g.DEFAULT_CONFIG, "origin")
         self.assertIsNotNone(remote)
         self.assertEqual(remote.fetch_urls, ["../remote.git"])
+
+    def test_an_empty_url_among_valid_urls_blocks_only_its_direction(self):
+        g._dgit(self.repo, "remote", "add", "origin", "../fetch.git")
+        g._dgit(self.repo, "remote", "add", "archive", "../archive.git")
+        g._dgit(self.repo, "config", "--add", "remote.origin.pushurl", "")
+        g._dgit(self.repo, "config", "--add", "remote.origin.pushurl", "../push.git")
+
+        # Git kann mit einer leeren Mehrfach-Option die Liste zurücksetzen.
+        # Gültige effektive Ausgabe darf dadurch nicht gesperrt werden.
+        actual = g.read_remote_configs(self.repo, g.DEFAULT_CONFIG)["origin"]
+        self.assertEqual(actual.push_urls, ["../push.git"])
+        self.assertIsNotNone(g.remote_push_url(actual))
+
+        git = g._required_git
+
+        def malformed_push_output(repo, *args, **kwargs):
+            if args == ("remote", "get-url", "--push", "--all", "--", "origin"):
+                return subprocess.CompletedProcess(args, 0, "\n../push.git\n", "")
+            return git(repo, *args, **kwargs)
+
+        with patch.object(g, "_required_git", side_effect=malformed_push_output):
+            remotes = g.read_remote_configs(self.repo, g.DEFAULT_CONFIG)
+        origin = remotes["origin"]
+        self.assertEqual(origin.push_invalid_reason, "unsafe_url")
+        self.assertEqual(origin.push_urls, ["", "../push.git"])
+        self.assertIsNone(g.remote_push_url(origin))
+        self.assertIsNotNone(g.remote_fetch_url(origin))
+        self.assertTrue(remotes["archive"].transfer_safe)
+        self.assertEqual(len(g.endpoint_fingerprints(origin.push_urls, origin.push_targets)), 2)
 
     def test_dotted_neighbor_does_not_authorize_a_legacy_remote(self):
         g._dgit(self.repo, "remote", "add", "origin.extra", "../neighbor.git")

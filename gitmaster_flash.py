@@ -70,6 +70,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unicodedata
 import urllib.parse
 import uuid
@@ -77,8 +78,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator, Literal, NamedTuple, Optional
 
-from gmf_comparison import FINDING_CATEGORIES as FINDING_CATEGORIES
-from gmf_comparison import (
+# `-P` und `-I` nehmen den Skriptordner aus sys.path. Das SSH-Programm
+# lädt die Module bereits vor dem Einstieg in sys.modules.
+SSH_MODULES = ("gmf_text", "gmf_translations", "gmf_comparison")
+if "__file__" in globals() and any(name not in sys.modules for name in SSH_MODULES):
+    script_dir = str(Path(__file__).resolve().parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+
+from gmf_comparison import FINDING_CATEGORIES as FINDING_CATEGORIES  # noqa: E402
+from gmf_comparison import (  # noqa: E402
     _graph_measurement_valid,
     json_safe_value,
     publication_content_current,
@@ -87,9 +96,9 @@ from gmf_comparison import (
     snapshot_path_key,
     status_value,
 )
-from gmf_comparison import diff_findings as compare_snapshots
-from gmf_comparison import snapshot_path_label as snapshot_path_label
-from gmf_text import (
+from gmf_comparison import diff_findings as compare_snapshots  # noqa: E402
+from gmf_comparison import snapshot_path_label as snapshot_path_label  # noqa: E402
+from gmf_text import (  # noqa: E402
     cell_width,
     display_git_path,
     pad_cells,
@@ -97,15 +106,14 @@ from gmf_text import (
     truncate_cells,
     wrap_cells,
 )
-from gmf_translations import TR
-from gmf_translations import operation_label as localized_operation_label
+from gmf_translations import TR  # noqa: E402
+from gmf_translations import operation_label as localized_operation_label  # noqa: E402
 
-__version__ = "0.34.4"
+__version__ = "0.34.5"
 JSON_SCHEMA_VERSION = 1
 DIFF_MODES = ("combined", "staged", "unstaged")
 MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
 MAX_SNAPSHOT_DEPTH = 128
-SSH_MODULES = ("gmf_text", "gmf_translations", "gmf_comparison")
 
 # Ein reiner lokaler Scan darf alle zwölf Worker nutzen. Beim Fetch bleiben wir
 # dagegen bewusst unter dem verbreiteten sshd-Default ``MaxStartups 10:30:100``:
@@ -878,20 +886,21 @@ def fetch_maps_branch_exactly(remote: RemoteConfig, branch: str) -> bool:
 
 def _argv_safe_remote_url(url: str) -> bool:
     """Nur eine unverändert darstellbare Remote-Adresse darf in argv landen."""
-    if not url or display_remote_url(url) != url or terminal_text(url) != url:
-        return False
     raw = str(url).strip()
     # Eine Adresse, die mit "-" beginnt, liest Git als Option. Heute übergeben
     # alle Aufrufer den Einmal-Alias hinter einem "--"; die Funktion verspricht
     # aber, was in argv landen darf, und ein künftiger Aufrufer soll diese
     # Einschleusung nicht erben.
-    if raw.startswith("-"):
+    if not raw or raw != url or raw.startswith("-") or terminal_text(url) != url:
         return False
-    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*::", raw):
+    try:
+        address = _parse_remote_address(raw)
+    except ValueError:
         return False
-    parsed = urllib.parse.urlsplit(raw)
-    if parsed.scheme:
-        return parsed.scheme.lower() in {
+    if address.kind == "helper":
+        return False
+    if address.url is not None:
+        if address.url.scheme.lower() not in {
             "http",
             "https",
             "ssh",
@@ -899,9 +908,9 @@ def _argv_safe_remote_url(url: str) -> bool:
             "file",
             "git+ssh",
             "ssh+git",
-        }
-    # Kein Schema: lokaler Pfad oder die von Git eingebaute SCP-SSH-Syntax.
-    return True
+        }:
+            return False
+    return _display_remote_address(raw, address) == url
 
 
 def remote_fetch_url(remote: RemoteConfig) -> str | None:
@@ -3181,9 +3190,6 @@ class GitCallScope:
     def cancel(self) -> None:
         with self.lock:
             self.cancelled.set()
-            live = list(self.processes)
-        for proc in live:
-            _kill_process_group(proc)
 
     def call(self, function, *args, **kwargs):
         previous = getattr(_GIT_CONTEXT, "scope", None)
@@ -3239,6 +3245,28 @@ def _stop_and_collect_process_group(proc: subprocess.Popen) -> tuple[str, str]:
         return "", ""
 
 
+def _communicate_git_process(
+    proc: subprocess.Popen, timeout: int | None, scope: GitCallScope | None
+) -> tuple[bytes, bytes]:
+    if scope is None:
+        return proc.communicate(timeout=timeout)
+
+    # Der Worker beendet und erntet seine Prozessgruppe selbst. Ein Abbruch
+    # aus der UI darf keine schon freigegebene PID mehr signalieren.
+    deadline = None if timeout is None else time.monotonic() + timeout
+    while True:
+        if scope.cancelled.is_set():
+            if proc.returncode is None:
+                _kill_process_group(proc)
+            return proc.communicate(timeout=5)
+        remaining = 0.1 if deadline is None else max(0.0, deadline - time.monotonic())
+        try:
+            return proc.communicate(timeout=min(0.1, remaining))
+        except subprocess.TimeoutExpired:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise
+
+
 def _run_process_group(
     cmd: list[str], *, stdin, timeout: int | None, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess:
@@ -3274,11 +3302,13 @@ def _run_process_group(
             scope.processes.add(proc)
     with proc:
         try:
-            raw_out, raw_err = proc.communicate(timeout=timeout)
+            raw_out, raw_err = _communicate_git_process(proc, timeout, scope)
             out, err = _decode_process_output(raw_out), _decode_process_output(raw_err)
         except subprocess.TimeoutExpired as exc:
             out, err = _stop_and_collect_process_group(proc)
-            raise subprocess.TimeoutExpired(cmd, exc.timeout, output=out, stderr=err) from None
+            raise subprocess.TimeoutExpired(
+                cmd, timeout if timeout is not None else exc.timeout, output=out, stderr=err
+            ) from None
         except BaseException:
             # Absichtlich BaseException statt Exception: Strg-C
             # (`KeyboardInterrupt`) und `SystemExit` erben nicht von Exception.
@@ -3516,9 +3546,9 @@ class GitReadError(RuntimeError):
 
 
 class RepositoryScanError(RuntimeError):
-    def __init__(self, path: Path, error: OSError):
+    def __init__(self, path: Path, error: OSError | RuntimeError):
         self.path = path
-        self.detail = terminal_text(error.strerror or error)
+        self.detail = terminal_text(getattr(error, "strerror", None) or error)
         super().__init__(self.message())
 
     def message(self, root: Path | None = None) -> str:
@@ -3586,6 +3616,47 @@ def _canonical_network_path(path: str) -> str:
     return re.sub(r"%([0-9A-Fa-f]{2})", replace, path)
 
 
+@dataclass(frozen=True)
+class _RemoteAddress:
+    kind: Literal["url", "scp", "local", "helper"]
+    path: str = ""
+    host: str = ""
+    user: str = ""
+    url: urllib.parse.SplitResult | None = None
+
+
+def _parse_remote_address(raw: str) -> _RemoteAddress:
+    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*::", raw):
+        return _RemoteAddress("helper")
+    if "://" in raw:
+        parsed = urllib.parse.urlsplit(raw)
+        if parsed.scheme:
+            return _RemoteAddress("url", url=parsed)
+    host_prefix, colon, _ = raw.partition(":")
+    if not colon or "/" in host_prefix or raw.startswith(("/", "./", "../", "~")):
+        return _RemoteAddress("local", path=raw)
+
+    # Git erlaubt Klammern um den Host oder den gesamten Benutzer@Host-Teil.
+    # Erst der Doppelpunkt außerhalb der Klammern trennt den Zielpfad.
+    match = re.fullmatch(
+        r"(\[[^\[\]/]+\]|(?:[^:/@\[\]]+@)?(?:\[[^\[\]/]+\]|[^:/@\[\]]+)):(.*)",
+        raw,
+        re.DOTALL,
+    )
+    if match is None:
+        raise ValueError("invalid SCP remote address")
+    hostpart, path = match.groups()
+    if hostpart.startswith("["):
+        hostpart = hostpart[1:-1]
+    if hostpart.count("@") > 1:
+        raise ValueError("ambiguous SCP remote user")
+    user, _, host = hostpart.rpartition("@")
+    host = host.removeprefix("[").removesuffix("]")
+    if not host or any(char.isspace() for char in host):
+        raise ValueError("invalid SCP remote host")
+    return _RemoteAddress("scp", path=path, host=host, user=user)
+
+
 def canonical_remote_target(url: str, repo: Path | None = None) -> RemoteTarget:
     """Credential-free host/repository identity for URL, SCP, and local syntax."""
     raw = url.strip()
@@ -3593,34 +3664,23 @@ def canonical_remote_target(url: str, repo: Path | None = None) -> RemoteTarget:
     # Solange kein Netzschema mit Host erkannt wurde, bleibt es ein Pfad.
     is_local = True
     port = None
-    path = raw
+    address = _parse_remote_address(raw)
+    path = address.path
     user = ""
     scheme = ""
     home_relative = False  # Pfad wird im Home-Verzeichnis des SSH-Benutzers aufgelöst
-    if "://" not in raw and ":" in raw and not raw.startswith(("/", "./", "../", "~")):
-        hostpart, rest = raw.split(":", 1)
-        if "/" not in hostpart:
-            scheme = "scp"
-            host = _normal_host(hostpart.rsplit("@", 1)[-1])
-            is_local = False
-            path = rest
-            user = hostpart.rsplit("@", 1)[0] if "@" in hostpart else ""
-            # SCP-Syntax: ein Pfad ohne führenden "/" liegt im Home des
-            # SSH-Benutzers — alice@host:repo und bob@host:repo sind also
-            # verschiedene Repositories, host:repo und host:/repo ebenfalls.
-            home_relative = not rest.startswith("/")
-            # Ausnahme: Hosting-Dienste (GitHub, GitLab, Gitea, …) routen alle
-            # SSH-Zugriffe über den virtuellen Benutzer "git". Dessen Pfad ist
-            # kein privates Home-Verzeichnis, sondern derselbe Namensraum wie
-            # der HTTPS-Pfad: git@host:org/repo und https://host/org/repo
-            # meinen dasselbe Repository. Ohne diese Ausnahme gälte der übliche
-            # Mix (Fetch per HTTPS, Push per SSH) als zwei verschiedene Ziele,
-            # und P/G verweigerten die Übertragung. Ein ausdrückliches "~" im
-            # Pfad bleibt benutzerabhängig (Prüfung unten).
-            if user == "git" and not rest.startswith("~"):
-                home_relative = False
-    elif urllib.parse.urlsplit(raw).scheme:
-        parsed = urllib.parse.urlsplit(raw)
+    if address.kind == "helper":
+        raise ValueError("external remote helper")
+    if address.kind == "scp":
+        scheme = "scp"
+        host = _normal_host(address.host)
+        is_local = False
+        user = address.user
+        # SCP ohne einen führenden Slash ist benutzerabhängig. Hosting-Dienste
+        # ordnen den virtuellen Benutzer „git“ dem HTTPS-Namensraum zu.
+        home_relative = not path.startswith("/") and (user != "git" or path.startswith("~"))
+    elif address.url is not None:
+        parsed = address.url
         scheme = parsed.scheme.lower()
         # Ab hier nur noch `scheme`: `urlsplit` liefert das Schema zwar bereits
         # klein, aber zwei Schreibweisen derselben Frage im selben Block laden
@@ -3682,12 +3742,12 @@ def _effective_remote_urls(
     # Git trennt mit LF. Ein LF in einem URL-Wert wäre vom Trenner nicht zu
     # unterscheiden. Unicode-Zeilentrenner bleiben Teil des URL-Wertes.
     urls = output.removesuffix("\n").split("\n")
-    if not output.endswith("\n") or not any(urls):
+    if not output.endswith("\n"):
         raise GitReadError("remote target is empty or incomplete")
     if any("\n" in value for value in configured_urls):
-        return [], [], "unsafe_url"
+        return configured_urls, [], "unsafe_url"
     if not all(urls):
-        raise GitReadError("remote target is empty or incomplete")
+        return urls, [], "unsafe_url"
     try:
         return urls, [canonical_remote_target(url, repo) for url in urls], ""
     except (ValueError, RuntimeError, OSError):
@@ -4185,12 +4245,7 @@ def repo_has_head(repo: Path, timeout: int) -> bool:
     Vor dem allerersten Commit existiert HEAD nur als Verweis ins Leere. Git
     kann dort weder etwas stashen noch auf einen früheren Stand zurückgehen.
     """
-    result = run_git(repo, "rev-parse", "--verify", "-q", "HEAD", timeout=timeout)
-    if result.returncode == 0:
-        return True
-    if result.returncode == 1:  # belegter normaler Fall: unborn HEAD
-        return False
-    raise GitReadError("git rev-parse HEAD failed (exit %d)" % result.returncode)
+    return current_head(repo, timeout) is not None
 
 
 def files_for_diff_mode(files: list[ChangedFile], mode: str) -> list[ChangedFile]:
@@ -4265,6 +4320,8 @@ def file_diff(
                 repo, "ls-tree", "--full-tree", "-z", head, "--", path, timeout=timeout, env=env
             ).stdout
         ):
+            if not os.path.lexists(repo / path):
+                return True, ""
             r = against_nothing()
         elif head is not None:
             r = run_git(repo, *safe_diff, head, "--", path, timeout=timeout, env=env)
@@ -4423,18 +4480,24 @@ def remote_removal_facts(repo: Path, name: str, cfg: dict) -> RemoteRemovalFacts
 def display_remote_url(url: str) -> str:
     """Remote-Adresse für die lokale Anzeige, aber ohne eingebettete Secrets."""
     raw = url.strip()
+    try:
+        return _display_remote_address(raw, _parse_remote_address(raw))
+    except ValueError:
+        return "(invalid remote target)"
+
+
+def _display_remote_address(raw: str, address: _RemoteAddress) -> str:
     # Externe Remote-Helper erhalten nach ``transport::`` beliebige Befehlsdaten.
     # Deren Grammatik kennt gmf nicht; Optionen oder Payload können Secrets sein.
-    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*::", raw):
+    if address.kind == "helper":
         return "(remote helper hidden)"
-    if "://" not in raw:
-        # SCP-Syntax (git@host:org/repo.git) enthält normalerweise keine Query.
-        if ":" in raw and "/" not in raw.split(":", 1)[0]:
-            raw = raw.split("?", 1)[0].split("#", 1)[0]
+    if address.kind == "scp":
+        return terminal_text(raw.split("?", 1)[0].split("#", 1)[0])
+    parsed = address.url
+    if parsed is None:
         return terminal_text(raw)
 
     try:
-        parsed = urllib.parse.urlsplit(raw)
         if parsed.scheme.lower() == "file":
             clean = urllib.parse.urlunsplit(
                 (parsed.scheme, parsed.hostname or "", parsed.path, "", "")
@@ -5410,11 +5473,7 @@ def collect_submodules(st: RepoStatus, cfg: dict) -> None:
                 module.checked_out_oid = current_head(child, timeout)
                 status = _required_git(
                     child,
-                    "status",
-                    "--porcelain=v1",
-                    "-z",
-                    "--untracked-files=all",
-                    "--ignore-submodules=none",
+                    *WORKTREE_STATUS_ARGS,
                     timeout=timeout,
                 )
                 module.modified, module.deleted, module.untracked, module.conflicts, _ = (
@@ -5501,7 +5560,12 @@ def worktree_lines(st: RepoStatus, statuses: list) -> list[str]:
             ]
         )
     )
-    local = {path_identity(status.path): status for status in statuses}
+    local = {}
+    for status in statuses:
+        try:
+            local[path_identity(status.path)] = status
+        except GitReadError:
+            continue
     for entry in st.worktrees:
         lines.extend(["", display_git_path(entry.path)])
         notes = []
@@ -5528,7 +5592,10 @@ def worktree_lines(st: RepoStatus, statuses: list) -> list[str]:
                 t("family_prunable", reason=terminal_text(entry.prune_reason) or t("none_label"))
             )
         lines.append("  " + " · ".join(notes))
-        measured = local.get(path_identity(entry.path))
+        try:
+            measured = local.get(path_identity(entry.path))
+        except GitReadError:
+            measured = None
         if measured is not None and not entry.bare:
             worktree = (
                 t("age_unknown")
@@ -6663,10 +6730,6 @@ def _snapshot_schema_error(payload) -> str | None:
     return None
 
 
-def _valid_remote_payload(payload) -> bool:
-    return _snapshot_schema_error(payload) is None
-
-
 def _ssh_program() -> bytes:
     """Die Laufzeitmodule ohne Installation oder temporäre Dateien am Ziel laden."""
     entry = Path(__file__).resolve()
@@ -6677,9 +6740,10 @@ def _ssh_program() -> bytes:
         bootstrap.append(
             f"module = types.ModuleType({name!r})\n"
             f"sys.modules[{name!r}] = module\n"
-            f"exec(compile({source!r}, {filename!r}, 'exec'), vars(module))\n"
+            f"exec(compile({source!r}, {filename!a}, 'exec'), vars(module))\n"
         )
-    bootstrap.append(f"exec(compile({entry.read_bytes()!r}, {entry.name!r}, 'exec'), globals())\n")
+    bootstrap.append("del module, sys, types\n")
+    bootstrap.append(f"exec(compile({entry.read_bytes()!r}, {entry.name!a}, 'exec'), globals())\n")
     return "".join(bootstrap).encode("ascii")
 
 
@@ -7018,7 +7082,10 @@ def snapshot_limitations(payload: dict, side: str, other: dict | None = None) ->
         ),
     }
     if other is not None:
-        measured = {repo["rel"] for repo in other["repos"] if "submodules" in repo}
+        measured = {
+            repo["rel"] for repo in other["repos"]
+            if "submodules" in repo and not repo.get("submodules_error")
+        }
         counts["submodule_path_identity_unknown"] = sum(
             snapshot_path_identity(module) is None
             for repo in repos
@@ -7376,6 +7443,35 @@ def color_enabled(policy: str = "auto") -> bool:
     )
 
 
+def repo_status_parts(st: RepoStatus) -> list[tuple[str, int]]:
+    parts = []
+    if not st.error and repo_matches_view(st, "access") and not st.branches_error:
+        parts.append((inspection_summary(st), C_RED))
+    if st.conflicts:
+        parts.append(("⚠" + t("conflict_n", n=st.conflicts), C_RED))
+    if st.operation:
+        parts.append((t("operation_active", op=operation_label(st.operation)), C_YELLOW))
+    if st.branches_error or st.branch_review_count:
+        parts.append((branch_inventory_summary(st), C_RED if st.branches_error else C_YELLOW))
+    if st.submodule_review_count:
+        parts.append((t("modules_review", n=st.submodule_review_count), C_YELLOW))
+    if st.modified:
+        parts.append((f"M:{st.modified}", C_RED))
+    if st.deleted:
+        parts.append((f"D:{st.deleted}", C_RED))
+    if st.untracked:
+        parts.append((f"U:{st.untracked}", C_RED))
+    if st.stashes:
+        parts.append((f"⚑Stash:{len(st.stashes)}", C_YELLOW))
+    if st.remote_state == "no-remote":
+        parts.append((t("no_sync_remote"), C_YELLOW))
+    elif st.remote_state == "no-branch":
+        parts.append((t("branch_not_on", b=st.branch, r=st.remote), C_YELLOW))
+    elif st.remote_state == "detached":
+        parts.append((t("detached"), C_YELLOW))
+    return parts
+
+
 def print_list(
     statuses: list[RepoStatus],
     root: Path | None = None,
@@ -7432,38 +7528,10 @@ def print_list(
         if st.clean_and_synced:
             print(f"{green}✔ {display_git_path(st.rel)}{reset}{badge_txt}")
             continue
-        bits = []
+        parts = repo_status_parts(st)
         if st.error:
-            bits.append(f"{red}{terminal_text(t('error_prefix', e=st.error))}{reset}")
-        elif repo_matches_view(st, "access") and not st.branches_error:
-            bits.append(f"{red}{inspection_summary(st)}{reset}")
-        if st.conflicts:
-            bits.append(f"{red}{t('conflict_n', n=st.conflicts)}{reset}")
-        if st.operation:
-            bits.append(f"{yellow}{t('operation_active', op=operation_label(st.operation))}{reset}")
-        if st.branches_error or st.branch_review_count:
-            bits.append(f"{yellow}{branch_inventory_summary(st)}{reset}")
-        if st.submodule_review_count:
-            bits.append(f"{yellow}{t('modules_review', n=st.submodule_review_count)}{reset}")
-        if st.modified:
-            bits.append(f"{red}M:{st.modified}{reset}")
-        if st.deleted:
-            bits.append(f"{red}D:{st.deleted}{reset}")
-        if st.untracked:
-            bits.append(f"{red}U:{st.untracked}{reset}")
-        if st.stashes:
-            bits.append(f"{yellow}Stash:{len(st.stashes)}{reset}")
-        if st.remote_state == "no-remote":
-            bits.append(f"{yellow}{t('no_sync_remote')}{reset}")
-        elif st.remote_state == "no-branch":
-            # Branch- und Remotename kommen roh von Git; jede andere Git-Quelle
-            # in dieser Funktion ist entschaerft, diese eine war es nicht. Ein
-            # Ref-Byte ohne UTF-8-Bedeutung liess `--list` mit
-            # UnicodeEncodeError abbrechen, ein `\x1b[` im Namen fuhr als
-            # Steuersequenz ins Terminal (Review-Fund 2026-09-10).
-            bits.append(
-                f"{yellow}{terminal_text(t('branch_not_on', b=st.branch, r=st.remote))}{reset}"
-            )
+            parts.insert(0, (t("error_prefix", e=st.error), C_RED))
+        bits = [f"{colors[pair]}{terminal_text(text)}{reset}" for text, pair in parts]
         bits.extend(remote_bits)
         print(f"{red}✘{reset} {display_git_path(st.rel)}  {' '.join(bits)}")
 
@@ -7737,28 +7805,28 @@ while True:
 """
 
     def __init__(self):
-        reader, self.writer = os.pipe()
-        self.control, peer = socket.socketpair()
+        with contextlib.ExitStack() as on_error:
+            with contextlib.ExitStack() as parent:
+                reader, self.writer = os.pipe()
+                parent.callback(os.close, reader)
+                on_error.callback(os.close, self.writer)
+                self.control, peer = socket.socketpair()
+                parent.callback(peer.close)
+                on_error.callback(self.control.close)
+                pid = os.posix_spawn(
+                    sys.executable,
+                    [sys.executable, "-I", "-S", "-c", self.READER],
+                    os.environ,
+                    setsid=True,
+                    file_actions=[
+                        (os.POSIX_SPAWN_DUP2, reader, 0),
+                        (os.POSIX_SPAWN_DUP2, peer.fileno(), 1),
+                        (os.POSIX_SPAWN_OPEN, 2, os.devnull, os.O_WRONLY, 0),
+                    ],
+                )
+            threading.Thread(target=os.waitpid, args=(pid, 0), daemon=True).start()
+            on_error.pop_all()
         self.closed = False
-        try:
-            pid = os.posix_spawn(
-                sys.executable,
-                [sys.executable, "-I", "-S", "-c", self.READER],
-                os.environ,
-                setsid=True,
-                file_actions=[
-                    (os.POSIX_SPAWN_DUP2, reader, 0),
-                    (os.POSIX_SPAWN_DUP2, peer.fileno(), 1),
-                    (os.POSIX_SPAWN_OPEN, 2, os.devnull, os.O_WRONLY, 0),
-                ],
-            )
-        except BaseException:
-            self.close()
-            raise
-        finally:
-            os.close(reader)
-            peer.close()
-        threading.Thread(target=os.waitpid, args=(pid, 0), daemon=True).start()
 
     def fileno(self) -> int:
         return self.writer
@@ -7784,8 +7852,10 @@ while True:
     def close(self):
         if not self.closed:
             self.closed = True
-            os.close(self.writer)
-            self.control.close()
+            try:
+                os.close(self.writer)
+            finally:
+                self.control.close()
 
 
 StashRow = tuple[str, StashEntry, Optional[StashFile], str]
@@ -7830,6 +7900,7 @@ class TUI:
         self.app_results: queue.Queue[tuple[str, str, int, str]] = queue.Queue()
         self.pending_app_launches = 0
         self.cd_file = cd_file
+        self.cd_target: Path | None = None
         # Ohne Pfad wird nichts gespeichert. Der Demo-Modus läuft absichtlich
         # ohne: Seine Config ist eine Wegwerfkopie der Defaults, und ein
         # Screenshot-Lauf darf die echte Einstellungsdatei nie anfassen.
@@ -7847,6 +7918,7 @@ class TUI:
         self.offset = 0  # Scroll-Position
         self.expanded: set[Path] = set()  # echte Pfade der aufgeklappten Repos
         self.message = ""  # Feedback-Zeile über dem Footer
+        self.has_inventory = False
         self.scan_error = ""  # Bleibt bis zur nächsten vollständigen Suche sichtbar.
         # "detail" = eine Zeile je Repo mit allem; "compact" = mehrspaltige
         # Kurzfassung. Der Startmodus richtet sich nach der Repo-Zahl (s. reload).
@@ -7889,6 +7961,7 @@ class TUI:
         except RepositoryScanError as error:
             self.scan_error = error.message(self.root)
             return
+        self.has_inventory = True
         self.scan_error = ""
         # Ein gesetzter Filter überlebt das Neueinlesen: Wer mit R nachfetcht,
         # will denselben Ausschnitt aktualisiert sehen, nicht wieder alles.
@@ -7976,6 +8049,7 @@ class TUI:
         self.all_statuses = sort_statuses(merged)
         self.apply_filter(keep_selection=True)
         self.scan = None
+        self.has_inventory = True
         self.scan_error = ""
         self.message = t("scan_done", n=len(self.all_statuses))
 
@@ -8022,6 +8096,7 @@ class TUI:
         dessen alter Fehlerzustand wird dann nicht mitgeschleppt (sonst bliebe
         ein längst reparierter Fetch-Fehler bis zum kompletten Reload rot).
         """
+        st = next((entry for entry in self.all_statuses if entry.path == st.path), st)
         if fetch_remote is None:
             new = collect_status(st.path, self.root, self.cfg)
             carry_fetch_failure(st, new, refetched)
@@ -8041,13 +8116,11 @@ class TUI:
         # laufender Hintergrund-Fetch dazu noch liefern kann.
         if self.scan:
             self.locally_refreshed.add(new.path)
-        # Identität statt Gleichheit: Zwei Repos mit identischem Zustand sind als
-        # Dataclass gleich, `list.index()` träfe dann womöglich das falsche.
-        # Beide Listen müssen nachgezogen werden, sonst zeigte ein späteres
-        # Filterschalten wieder den alten Stand aus `all_statuses`.
+        # Unteransichten können noch einen alten RepoStatus halten. Beide
+        # Listen anhand des echten Pfads nachziehen.
         for bucket in (self.all_statuses, self.statuses):
             for i, entry in enumerate(bucket):
-                if entry is st:
+                if entry.path == st.path:
                     bucket[i] = new
                     break
         if self.status_view != "all":
@@ -8094,30 +8167,8 @@ class TUI:
             if not any(publication_content_current(remote) for remote in st.remotes):
                 part(t("clean_synced"), C_GREEN)
         else:
-            if repo_matches_view(st, "access") and not st.branches_error:
-                part(inspection_summary(st), C_RED)
-            if st.conflicts:
-                part("⚠" + t("conflict_n", n=st.conflicts), C_RED)
-            if st.operation:
-                part(t("operation_active", op=operation_label(st.operation)), C_YELLOW)
-            if st.branches_error or st.branch_review_count:
-                part(branch_inventory_summary(st), C_RED if st.branches_error else C_YELLOW)
-            if st.submodule_review_count:
-                part(t("modules_review", n=st.submodule_review_count), C_YELLOW)
-            if st.modified:
-                part(f"M:{st.modified}", C_RED)
-            if st.deleted:
-                part(f"D:{st.deleted}", C_RED)
-            if st.untracked:
-                part(f"U:{st.untracked}", C_RED)
-            if st.stashes:
-                part(f"⚑Stash:{len(st.stashes)}", C_YELLOW)
-            if st.remote_state == "no-remote":
-                part(t("no_sync_remote"), C_YELLOW)
-            elif st.remote_state == "no-branch":
-                part(t("branch_not_on", b=st.branch, r=st.remote), C_YELLOW)
-            elif st.remote_state == "detached":
-                part(t("detached"), C_YELLOW)
+            for text, pair in repo_status_parts(st):
+                part(text, pair)
         # Branch steht VOR den Remotes, damit ein GitHub-Remote garantiert ganz
         # rechts bleibt. Auch synchrone Remotes werden immer angezeigt.
         part(f"[{st.branch}]", C_DIM)
@@ -8129,7 +8180,8 @@ class TUI:
         self.scr.erase()
         h, w = self.scr.getmaxyx()
         dirty = sum(1 for s in self.statuses if not s.clean_and_synced)
-        tail = t("hdr_review", n=dirty) if dirty else t("hdr_clean")
+        no_inventory = bool(self.scan_error and not self.has_inventory)
+        tail = t("hdr_review", n=dirty) if dirty else ("" if no_inventory else t("hdr_clean"))
         if self.filter_query:
             count = t(
                 "hdr_filtered",
@@ -8140,7 +8192,8 @@ class TUI:
             # Ohne Treffer wäre "alles sauber ✔" eine Falschaussage — es ist
             # schlicht nichts geprüft worden.
             if not self.statuses:
-                tail = t("filter_no_match")
+                if not no_inventory:
+                    tail = t("filter_no_match")
             else:
                 hidden = self.hidden_dirty()
                 if hidden:
@@ -8156,8 +8209,11 @@ class TUI:
             # Der Fetch laeuft nebenher; die Zahl sagt, wie viel schon eingetragen
             # ist. Ohne sie haelt man die halb aktualisierte Liste fuer das
             # Endergebnis.
-            tail += " · " + t("scan_progress", done=self.scan.done, total=self.scan.total or "?")
-        head = f" gitmaster_flash {__version__} · {self.root} · {count} · {tail}"
+            progress = t("scan_progress", done=self.scan.done, total=self.scan.total or "?")
+            tail = f"{tail} · {progress}" if tail else progress
+        head = f" gitmaster_flash {__version__} · {self.root} · {count}"
+        if tail:
+            head += " · " + tail
         if self.status_view != "all":
             label = t("view_short_" + self.status_view)
             hidden = t("view_hidden", n=self.hidden_dirty())
@@ -8202,7 +8258,7 @@ class TUI:
             # Beide Körper-Renderer setzen mindestens ein Repo voraus (die
             # kompakte Ansicht rechnet mit einer Spaltenbreite). Der leere Fall
             # gehört deshalb hierher und nicht in sie hinein.
-            if self.scan_error:
+            if no_inventory:
                 empty_hint = t("scan_no_inventory")
             elif self.filter_query:
                 empty_hint = t("filter_empty_hint", q=self.filter_query)
@@ -8925,11 +8981,9 @@ class TUI:
         if not st:
             return False
         if self.cd_file:
-            Path(self.cd_file).write_text(str(st.path))
+            Path(self.cd_file).write_bytes(os.fsencode(st.path))
         else:
-            # Ohne Wrapper können wir das cwd der Shell nicht ändern — Hinweis geben.
-            print(f"\ncd -- {zsh_quote(st.path)}")
-            print(t("cd_hint"))
+            self.cd_target = st.path
         return True
 
     def action_stash_show(self):
@@ -9895,7 +9949,10 @@ class TUI:
                 sel = (sel + 1) % len(files)
             elif files and ch in (10, 13, curses.KEY_ENTER, curses.KEY_RIGHT):
                 entry = files[sel]
-                ok, text = file_diff(st.path, entry.code, entry.path, self.cfg["git_timeout"], mode)
+                try:
+                    ok, text = file_diff(st.path, entry.code, entry.path, self.cfg["git_timeout"], mode)
+                except (GitReadError, OSError) as exc:
+                    ok, text = False, str(exc)
                 if not ok:
                     self.message = t(
                         "diff_failed", p=display_git_path(entry.path), e=terminal_text(text)
@@ -10040,7 +10097,7 @@ class TUI:
         if facts is None:
             self.message = t("info_no_remotes")
             return False
-        args = ("remote", "remove", name)
+        args = ("remote", "remove", *(("--",) if name.startswith("-") else ()), name)
         lines = self._remote_removal_lines(st, name, facts, format_git_command(args))
         if not self.confirm_in_pager(
             t("remove_title", rel=display_git_path(st.rel), r=name),
@@ -11193,18 +11250,18 @@ def main(argv: list[str] | None = None) -> int:
     else:
         cfg = load_config()
         UI_LANG = resolve_lang(cfg, args.lang)
-        root = Path(args.root).expanduser()
+        root = Path(args.root)
         try:
-            root = root.resolve()
+            root = root.expanduser().resolve()
             mode = root.stat().st_mode
         except (FileNotFoundError, NotADirectoryError):
             mode = 0
-        except OSError as error:
+        except (OSError, RuntimeError) as error:
             print(str(RepositoryScanError(root, error)), file=sys.stderr)
-            return 1
+            return 2 if args.diff else 1
         if not stat.S_ISDIR(mode):
-            print(t("not_a_dir", p=root), file=sys.stderr)
-            return 1
+            print(t("not_a_dir", p=display_git_path(root)), file=sys.stderr)
+            return 2 if args.diff else 1
 
     # Einmal kanonisieren, dann überall derselbe Text: Eine Eingabe aus lauter
     # Leerzeichen ist kein Filter, und jeder Weg — TUI, --list, --json, --diff —
@@ -11254,7 +11311,7 @@ def main(argv: list[str] | None = None) -> int:
         init_colors()
         # Der Demo-Modus bekommt KEINEN Pfad: Seine Config ist eine Wegwerfkopie
         # der Defaults, und ein Screenshot-Lauf darf die echte Datei nie ändern.
-        TUI(
+        interface = TUI(
             stdscr,
             root,
             cfg,
@@ -11262,9 +11319,14 @@ def main(argv: list[str] | None = None) -> int:
             query,
             None if args.demo else CONFIG_PATH,
             status_view=args.view,
-        ).run()
+        )
+        interface.run()
+        return interface.cd_target
 
-    curses.wrapper(_run)
+    cd_target = curses.wrapper(_run)
+    if cd_target is not None:
+        print(f"\ncd -- {zsh_quote(cd_target)}")
+        print(t("cd_hint"))
     return 0
 
 

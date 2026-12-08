@@ -202,7 +202,7 @@ class PublicationContentTests(unittest.TestCase):
         for paths in (["."], ["../source"], ["/source"], ["source/"], [None]):
             self.assertFalse(g.valid_publication_excludes({"example/project": paths}))
         payload = {"version": g.__version__, "repos": [g.status_dict(self.status())]}
-        self.assertTrue(g._valid_remote_payload(payload))
+        self.assertIsNone(g._snapshot_schema_error(payload))
         for key, value in (
             ("content_equal", "yes"),
             ("history_differs", 1),
@@ -211,7 +211,7 @@ class PublicationContentTests(unittest.TestCase):
         ):
             invalid = copy.deepcopy(payload)
             invalid["repos"][0]["remotes"][-1][key] = value
-            self.assertFalse(g._valid_remote_payload(invalid), key)
+            self.assertIsNotNone(g._snapshot_schema_error(invalid), key)
 
     def test_invalid_config_keeps_the_file_and_compares_all_paths(self):
         config = self.root / "config.json"
