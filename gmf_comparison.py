@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from functools import partial
 from typing import Callable
 
 from gmf_text import display_git_path, terminal_text
-from gmf_translations import operation_label
+from gmf_translations import TR, operation_label
 
 
 def snapshot_path_key(path) -> str:
@@ -124,6 +125,191 @@ _FINDING_FORMAT_FIELDS = {
 }
 
 
+_DIFF_FIELD_KEYS = {
+    "error": "diff_field_error",
+    "conflicts": "diff_field_conflicts",
+    "stashes": "diff_field_stashes",
+    "remote_state": "diff_field_remote_state",
+}
+
+_DIFF_REMOTE_STATE_KEYS = {
+    "ok": "diff_rstate_ok",
+    "no-remote": "diff_rstate_no_remote",
+    "no-branch": "diff_rstate_no_branch",
+    "detached": "diff_rstate_detached",
+    "error": "diff_rstate_error",
+}
+
+_TRANSLATABLE_ERROR_KEYS = tuple(
+    key
+    for key, entry in TR.items()
+    if (
+        key
+        in (
+            "git_timeout",
+            "scan_head_changed",
+            "scan_refs_changed",
+            "publication_target_ambiguous",
+            "publication_excludes_invalid",
+        )
+        or key.startswith("err_")
+        or key.startswith("config_err_")
+    )
+    and "{" not in entry["en"]
+    and "{" not in entry["de"]
+)
+_DE_TO_EN_ERROR = {TR[key]["de"]: TR[key]["en"] for key in _TRANSLATABLE_ERROR_KEYS}
+_EN_TO_KEY_ERROR = {TR[key]["en"]: key for key in _TRANSLATABLE_ERROR_KEYS}
+
+_DE_GIT_CMD_FAILED_RE = re.compile(r"^git (.+) fehlgeschlagen \(Exit (-?\d+)\)$")
+_EN_GIT_CMD_FAILED_RE = re.compile(r"^git (.+) failed \(exit (-?\d+)\)$")
+_DE_CONFIG_ERR_JSON_RE = re.compile(r"^ungültiges JSON in Zeile (\d+), Spalte (\d+)$")
+_EN_CONFIG_ERR_JSON_RE = re.compile(r"^invalid JSON at line (\d+), column (\d+)$")
+_DE_CONFIG_ERR_OS_RE = re.compile(r"^Ein-/Ausgabefehler \(([^)]+)\)$")
+_EN_CONFIG_ERR_OS_RE = re.compile(r"^I/O error \(([^)]+)\)$")
+_DE_ACTION_TIMEOUT_RE = re.compile(
+    r"^git (.+) brauchte länger als (\d+)s und wurde abgebrochen "
+    r"\(langsamer pre-commit-Hook oder langsames Netz\?\)\.$"
+)
+_EN_ACTION_TIMEOUT_RE = re.compile(
+    r"^git (.+) took longer than (\d+)s and was cancelled "
+    r"\(slow pre-commit hook or slow network\?\)\.$"
+)
+_DE_TRANSFER_TIMEOUT_RE = re.compile(
+    r"^git (.+) brauchte länger als (\d+)s; der Ausgang ist unklar\. "
+    r"Remote- oder Tracking-Refs können geändert sein — vor dem Wiederholen fetchen/prüfen\.$"
+)
+_EN_TRANSFER_TIMEOUT_RE = re.compile(
+    r"^git (.+) took longer than (\d+)s; the outcome is unknown\. "
+    r"Remote or tracking refs may have changed — fetch/check before retrying\.$"
+)
+_DE_INVALID_TARGET_SCHEME_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)://\(ungültiges Ziel\)$")
+_EN_INVALID_TARGET_SCHEME_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)://\(invalid target\)$")
+_DE_COMMIT_READ_INDEX_RE = re.compile(r"^Git-Index kann nicht gelesen werden: (.+)$", re.DOTALL)
+_EN_COMMIT_READ_INDEX_RE = re.compile(r"^cannot read Git index: (.+)$", re.DOTALL)
+_DE_COMMIT_CANNOT_LOCK_RE = re.compile(r"^(.+) kann nicht gesperrt werden: (.+)$", re.DOTALL)
+_EN_COMMIT_CANNOT_LOCK_RE = re.compile(r"^cannot lock (.+): (.+)$", re.DOTALL)
+_DE_TOPOLOGY_PATH_RE = re.compile(
+    r"^Topologie-Pfad (.+) kann nicht aufgelöst werden: (.+)$", re.DOTALL
+)
+_EN_TOPOLOGY_PATH_RE = re.compile(r"^cannot resolve topology path (.+): (.+)$", re.DOTALL)
+
+_PUB_EXCLUDES_PREFIX = "publication_excludes: "
+
+
+def _normalize_leaf_error(text: str) -> str:
+    if text in _DE_TO_EN_ERROR:
+        return _DE_TO_EN_ERROR[text]
+    match = _DE_GIT_CMD_FAILED_RE.match(text)
+    if match is not None:
+        return f"git {match.group(1)} failed (exit {match.group(2)})"
+    match = _DE_CONFIG_ERR_JSON_RE.match(text)
+    if match is not None:
+        return TR["config_err_json"]["en"].format(line=match.group(1), col=match.group(2))
+    match = _DE_CONFIG_ERR_OS_RE.match(text)
+    if match is not None:
+        return f"I/O error ({match.group(1)})"
+    match = _DE_TRANSFER_TIMEOUT_RE.match(text)
+    if match is not None:
+        return TR["transfer_timeout"]["en"].format(cmd=match.group(1), s=match.group(2))
+    match = _DE_ACTION_TIMEOUT_RE.match(text)
+    if match is not None:
+        return TR["action_timeout"]["en"].format(cmd=match.group(1), s=match.group(2))
+    match = _DE_INVALID_TARGET_SCHEME_RE.match(text)
+    if match is not None:
+        return f"{match.group(1)}://(invalid target)"
+    return text
+
+
+def _localize_leaf_error(canonical: str, translate: Callable[..., str]) -> str:
+    key = _EN_TO_KEY_ERROR.get(canonical)
+    if key is not None:
+        return translate(key)
+    match = _EN_GIT_CMD_FAILED_RE.match(canonical)
+    if match is not None:
+        return translate("err_git_cmd_failed", cmd=match.group(1), code=match.group(2))
+    match = _EN_CONFIG_ERR_JSON_RE.match(canonical)
+    if match is not None:
+        return translate("config_err_json", line=match.group(1), col=match.group(2))
+    match = _EN_CONFIG_ERR_OS_RE.match(canonical)
+    if match is not None:
+        return translate("config_err_os", code=match.group(1))
+    match = _EN_TRANSFER_TIMEOUT_RE.match(canonical)
+    if match is not None:
+        return translate("transfer_timeout", cmd=match.group(1), s=match.group(2))
+    match = _EN_ACTION_TIMEOUT_RE.match(canonical)
+    if match is not None:
+        return translate("action_timeout", cmd=match.group(1), s=match.group(2))
+    match = _EN_INVALID_TARGET_SCHEME_RE.match(canonical)
+    if match is not None:
+        return translate("err_invalid_target_scheme", scheme=match.group(1))
+    return canonical
+
+
+def _split_pub_excludes_prefix(text: str) -> tuple[str, str]:
+    count = 0
+    step = len(_PUB_EXCLUDES_PREFIX)
+    offset = 0
+    while text.startswith(_PUB_EXCLUDES_PREFIX, offset):
+        count += 1
+        offset += step
+    return _PUB_EXCLUDES_PREFIX * count, text[offset:]
+
+
+def _normalize_repo_error(value: object) -> object:
+    """Vereinheitlicht sprachabhängige selbst erzeugte Fehlertexte älterer und neuer Snapshots."""
+    if not isinstance(value, str):
+        return value
+    prefix, inner = _split_pub_excludes_prefix(value)
+    match = _DE_TOPOLOGY_PATH_RE.match(inner)
+    if match is not None:
+        err = _normalize_leaf_error(match.group(2))
+        return f"{prefix}cannot resolve topology path {match.group(1)}: {err}"
+    match = _EN_TOPOLOGY_PATH_RE.match(inner)
+    if match is not None:
+        err = _normalize_leaf_error(match.group(2))
+        return f"{prefix}cannot resolve topology path {match.group(1)}: {err}"
+    match = _DE_COMMIT_READ_INDEX_RE.match(inner)
+    if match is not None:
+        return f"{prefix}cannot read Git index: {_normalize_leaf_error(match.group(1))}"
+    match = _EN_COMMIT_READ_INDEX_RE.match(inner)
+    if match is not None:
+        return f"{prefix}cannot read Git index: {_normalize_leaf_error(match.group(1))}"
+    match = _DE_COMMIT_CANNOT_LOCK_RE.match(inner)
+    if match is not None:
+        err = _normalize_leaf_error(match.group(2))
+        return f"{prefix}cannot lock {match.group(1)}: {err}"
+    match = _EN_COMMIT_CANNOT_LOCK_RE.match(inner)
+    if match is not None:
+        err = _normalize_leaf_error(match.group(2))
+        return f"{prefix}cannot lock {match.group(1)}: {err}"
+    return f"{prefix}{_normalize_leaf_error(inner)}"
+
+
+def localize_repo_error(value: object, translate: Callable[..., str]) -> object:
+    """Stellt einen erkannten selbst erzeugten Fehler in der aktiven Anzeigesprache dar."""
+    canonical = _normalize_repo_error(value)
+    if not isinstance(canonical, str):
+        return value
+    prefix, inner = _split_pub_excludes_prefix(canonical)
+    match = _EN_TOPOLOGY_PATH_RE.match(inner)
+    if match is not None:
+        err = _localize_leaf_error(match.group(2), translate)
+        return prefix + translate("err_topology_path", path=match.group(1), err=err)
+    match = _EN_COMMIT_READ_INDEX_RE.match(inner)
+    if match is not None:
+        err = _localize_leaf_error(match.group(1), translate)
+        return prefix + translate("err_commit_read_index", err=err)
+    match = _EN_COMMIT_CANNOT_LOCK_RE.match(inner)
+    if match is not None:
+        err = _localize_leaf_error(match.group(2), translate)
+        return prefix + translate("err_commit_cannot_lock", name=match.group(1), err=err)
+    localized = _localize_leaf_error(inner, translate)
+    if localized != inner or canonical != value:
+        return f"{prefix}{localized}"
+    return value
+
+
 def _comparison_finding(
     translate: Callable[..., str],
     kind: str,
@@ -146,12 +332,30 @@ def _comparison_finding(
     if "count" in values:
         display["n"] = values["count"]
     if "error" in values:
-        display["e"] = values["error"]
+        display["e"] = localize_repo_error(values["error"], translate)
     if kind == "head":
         for key in ("oa", "ob"):
             display[key] = display[key] or translate("info_no_commits")
     elif kind == "operation":
         display["op"] = operation_label(values["operation"], translate)
+    elif kind == "repo_field":
+        if field in _DIFF_FIELD_KEYS:
+            display["field"] = translate(_DIFF_FIELD_KEYS[field])
+        if field == "remote_state":
+            for key in ("va", "vb"):
+                if display[key] is None:
+                    display[key] = translate("err_unknown_short")
+                    continue
+                state_key = _DIFF_REMOTE_STATE_KEYS.get(display[key])
+                if state_key:
+                    display[key] = translate(state_key)
+        elif field in ("conflicts", "stashes"):
+            for key in ("va", "vb"):
+                if display[key] is None:
+                    display[key] = translate("err_unknown_short")
+        elif field == "error":
+            for key in ("va", "vb"):
+                display[key] = localize_repo_error(display[key], translate)
     return {
         "type": kind,
         "category": FINDING_CATEGORIES[kind],
@@ -442,29 +646,34 @@ def _compare_repo_fields(
     there_at: str,
 ) -> list[dict]:
     # Einen echten lokalen Fehler der anderen Seite auch bei einem Fetch-Fehler zeigen.
+    here_error = "" if here.get("fetch_error") else (here.get("error") or "")
+    there_error = "" if there.get("fetch_error") else (there.get("error") or "")
     fields = {
-        "error": (
-            "" if here.get("fetch_error") else (here.get("error") or ""),
-            "" if there.get("fetch_error") else (there.get("error") or ""),
-        ),
+        "error": (here_error, there_error),
         "conflicts": (here.get("conflicts"), there.get("conflicts")),
         "stashes": (here.get("stashes"), there.get("stashes")),
     }
     if not (here.get("fetch_error") or there.get("fetch_error")):
         fields["remote_state"] = (here.get("remote_state"), there.get("remote_state"))
-    return [
-        make_finding(
-            "repo_field",
-            repo=rel,
-            field=name,
-            here_label=here_at,
-            there_label=there_at,
-            here_value=here_value,
-            there_value=there_value,
+    result = []
+    for name, (here_value, there_value) in fields.items():
+        if name == "error":
+            if _normalize_repo_error(here_value) == _normalize_repo_error(there_value):
+                continue
+        elif here_value == there_value:
+            continue
+        result.append(
+            make_finding(
+                "repo_field",
+                repo=rel,
+                field=name,
+                here_label=here_at,
+                there_label=there_at,
+                here_value=here_value,
+                there_value=there_value,
+            )
         )
-        for name, (here_value, there_value) in fields.items()
-        if here_value != there_value
-    ]
+    return result
 
 
 def _repo_local_findings(

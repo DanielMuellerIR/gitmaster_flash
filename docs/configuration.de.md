@@ -63,7 +63,7 @@ dürfen ausschließlich Zeichenketten enthalten.
   Freigabeprüfung. JSON enthält je Remote `content_equal` (`true`, `false` oder
   `null` bei unbekanntem Ergebnis), `content_excludes`, `content_error` und
   `history_differs` zusätzlich zu den unveränderten Commit-Zahlen.
-- `lang` — `"en"`, `"de"` oder `null` für automatisch nach `$LANG`.
+- `lang` — `"en"`, `"de"` oder `null` für automatisch nach `$LC_ALL` / `$LANG`.
 - `compact_from` — wird diese Repo-Anzahl überschritten, startet gmf in der
   Kompaktansicht (Standard 20: bis einschließlich 20 bleibt die Detailansicht;
   `M` schaltet jederzeit um).

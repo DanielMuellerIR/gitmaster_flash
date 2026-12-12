@@ -58,7 +58,7 @@ preserved for correction. Folder and remote lists must contain strings only.
   they never remove files from a push or relax its approval checks. JSON records
   `content_equal` (`true`, `false`, or `null` when unknown), `content_excludes`,
   `content_error` and `history_differs` per remote, alongside the raw commit counts.
-- `lang` — `"en"`, `"de"`, or `null` to follow `$LANG`.
+- `lang` — `"en"`, `"de"`, or `null` to follow `$LC_ALL` / `$LANG`.
 - `compact_from` — when the repository count exceeds this number, gmf starts in
   the compact view (default 20: up to 20 use the detail view; `M` switches at any
   time).

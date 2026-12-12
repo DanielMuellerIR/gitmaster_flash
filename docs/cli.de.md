@@ -68,11 +68,11 @@ Ausgegeben werden **nur die Unterschiede**, getrennt in Klassen — diese Trennu
 ist der Punkt, ein Report der alles meldet wird ignoriert:
 
 ```
-DRIFT  website: Remote 'github' nur hier (Git uebertraegt Remotes nie)
-DRIFT  notizen: origin hier 4 voraus/2 zurueck, auf meinmac 0/0
-SYNC   musik: origin auf beiden Rechnern 0 voraus/3 zurueck
+DRIFT  website: Remote 'github' nur hier (Git überträgt Remotes nie)
+DRIFT  notizen: origin hier 4 voraus/2 zurück, auf meinmac 0/0
+SYNC   musik: origin auf beiden Rechnern 0 voraus/3 zurück
 lokal  webapp: [main] hier, [feature/x] auf meinmac
-lokal  blog: 3 geaenderte/neue Datei(en) hier
+lokal  blog: 3 geänderte/neue Datei(en) hier
 nur auf meinmac: experiment
 ```
 

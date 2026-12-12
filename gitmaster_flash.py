@@ -76,7 +76,7 @@ import urllib.parse
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterator, Literal, NamedTuple, Optional
+from typing import Any, Iterator, Literal, Mapping, NamedTuple, NoReturn, Optional
 
 # `-P` und `-I` nehmen den Skriptordner aus sys.path. Das SSH-Programm
 # lädt die Module bereits vor dem Einstieg in sys.modules.
@@ -90,6 +90,7 @@ from gmf_comparison import FINDING_CATEGORIES as FINDING_CATEGORIES  # noqa: E40
 from gmf_comparison import (  # noqa: E402
     _graph_measurement_valid,
     json_safe_value,
+    localize_repo_error,
     publication_content_current,
     remote_access_problem,
     snapshot_path_identity,
@@ -109,7 +110,7 @@ from gmf_text import (  # noqa: E402
 from gmf_translations import TR  # noqa: E402
 from gmf_translations import operation_label as localized_operation_label  # noqa: E402
 
-__version__ = "0.34.5"
+__version__ = "0.34.6"
 JSON_SCHEMA_VERSION = 1
 DIFF_MODES = ("combined", "staged", "unstaged")
 MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
@@ -125,7 +126,14 @@ MAX_SNAPSHOT_DEPTH = 128
 LOCAL_SCAN_WORKERS = 12
 FETCH_SCAN_WORKERS = 8
 
-CONFIG_PATH = Path.home() / ".config" / "gitmaster_flash" / "config.json"
+def _default_config_path() -> Path | None:
+    try:
+        return Path.home() / ".config" / "gitmaster_flash" / "config.json"
+    except (RuntimeError, KeyError):
+        return None
+
+
+CONFIG_PATH: Path | None = _default_config_path()
 
 # Defaults; die geschriebene config.json darf einzelne Schlüssel überschreiben.
 # Bewusst generisch gehalten: eigene Editoren/Remote-Namen setzt man in der Config.
@@ -202,6 +210,77 @@ def resolve_lang(cfg: dict, override: str | None = None) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _format_runtime_error(exc: BaseException) -> str:
+    """Formatiert Datei-, JSON-, Timeout- und Systemfehler ohne rohe englische Python-Texte."""
+    if isinstance(exc, GitReadError):
+        return str(exc)
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return timeout_message(exc)
+    if isinstance(exc, json.JSONDecodeError):
+        return t("config_err_json", line=exc.lineno, col=exc.colno)
+    if isinstance(exc, UnicodeError):
+        return t("config_err_utf8")
+    if isinstance(exc, RecursionError):
+        return t("config_err_depth")
+    if isinstance(exc, OSError):
+        code = exc.errno
+        if code in (errno.EACCES, errno.EPERM):
+            return t("config_err_perm")
+        if code == errno.ENOENT:
+            return t("config_err_not_found")
+        if code == errno.EISDIR:
+            return t("config_err_is_dir")
+        if code == errno.ENOTDIR:
+            return t("config_err_not_dir")
+        if code == errno.EROFS:
+            return t("config_err_rofs")
+        if code == errno.ENOSPC:
+            return t("config_err_nospc")
+        if code == errno.ELOOP:
+            return t("config_err_loop")
+        if code == errno.ENAMETOOLONG:
+            return t("config_err_name_too_long")
+        if code is not None:
+            return t("config_err_os", code=code)
+        raw = str(exc)
+        if isinstance(exc, PermissionError) and raw.lower() == "permission denied":
+            return t("config_err_perm")
+        if isinstance(exc, FileNotFoundError) and raw.lower() == "no such file or directory":
+            return t("config_err_not_found")
+        return raw or t("config_err_os", code=type(exc).__name__)
+    if isinstance(exc, RuntimeError):
+        msg = str(exc)
+        if "determine home directory" in msg:
+            return t("config_err_home")
+        if msg.startswith("Symlink loop"):
+            return t("config_err_loop")
+    return str(exc) or type(exc).__name__
+
+
+def _format_config_error(exc: BaseException) -> str:
+    """Formatiert Lese-/Schreibfehler der Config ohne rohe englische Python-Texte."""
+    if isinstance(exc, ValueError) and not isinstance(exc, (json.JSONDecodeError, UnicodeError)):
+        return t("config_err_value")
+    if isinstance(exc, OSError) and exc.errno is None:
+        return t("config_err_os", code=type(exc).__name__)
+    return _format_runtime_error(exc)
+
+
+def _valid_apps_config(value: object) -> bool:
+    if not isinstance(value, dict):
+        return False
+    for entry in value.values():
+        if not isinstance(entry, dict):
+            return False
+        name = entry.get("name")
+        path = entry.get("path")
+        if name is not None and not isinstance(name, str):
+            return False
+        if path is not None and not isinstance(path, str):
+            return False
+    return True
+
+
 def load_config(*, create: bool = True) -> dict:
     """Config laden und beim ersten regulären Start mit Defaults anlegen.
 
@@ -212,19 +291,33 @@ def load_config(*, create: bool = True) -> dict:
     cfg = json.loads(json.dumps(DEFAULT_CONFIG))  # tiefe Kopie
 
     def warn(text: str) -> None:
-        print(f"Warning: {CONFIG_PATH}: {text} — using the default.", file=sys.stderr)
+        print(t("config_warn_default", path=CONFIG_PATH, text=text), file=sys.stderr)
 
     loaded: dict = {}
-    if CONFIG_PATH.exists():
+    if CONFIG_PATH is None:
+        return cfg
+    try:
+        exists = CONFIG_PATH.exists()
+    except OSError as exc:
+        print(
+            t("config_warn_read", path=CONFIG_PATH, err=_format_config_error(exc)),
+            file=sys.stderr,
+        )
+        exists = False
+        create = False
+    if exists:
         try:
             parsed = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, UnicodeError, OSError) as exc:
-            print(f"Warning: cannot read {CONFIG_PATH} ({exc}) — using defaults.", file=sys.stderr)
+        except (json.JSONDecodeError, UnicodeError, OSError, ValueError, RecursionError) as exc:
+            print(
+                t("config_warn_read", path=CONFIG_PATH, err=_format_config_error(exc)),
+                file=sys.stderr,
+            )
         else:
             if isinstance(parsed, dict):
                 loaded = parsed
             else:
-                warn("not a JSON object")
+                warn(t("config_warn_not_object"))
     elif create:
         # Die Erstanlage ist ein Komfort, keine Voraussetzung. Ein read-only
         # $HOME oder eine Datei an der Stelle von ~/.config beendete gmf sonst
@@ -235,7 +328,8 @@ def load_config(*, create: bool = True) -> dict:
             CONFIG_PATH.write_text(json.dumps(DEFAULT_CONFIG, indent=2, ensure_ascii=False) + "\n")
         except OSError as exc:
             print(
-                f"Warning: cannot create {CONFIG_PATH} ({exc}) — using defaults.", file=sys.stderr
+                t("config_warn_create", path=CONFIG_PATH, err=_format_config_error(exc)),
+                file=sys.stderr,
             )
     for key, value in loaded.items():
         default = DEFAULT_CONFIG.get(key)
@@ -251,25 +345,41 @@ def load_config(*, create: bool = True) -> dict:
             nullable = NULLABLE_CONFIG_TYPES.get(key)
             if nullable is not None:
                 shape_ok = value is None or isinstance(value, nullable)
-                wanted = f"{nullable.__name__} or null"
+                wanted = t("config_warn_type_or_null", typ=nullable.__name__)
             else:
                 shape_ok = isinstance(value, type(default))
                 wanted = type(default).__name__
             if not shape_ok:
-                warn(f'entry "{key}" is a {type(value).__name__}, not a {wanted}')
+                warn(
+                    t(
+                        "config_warn_wrong_type",
+                        name=key,
+                        actual=type(value).__name__,
+                        wanted=wanted,
+                    )
+                )
                 continue
             setting = next((s for s in EDITABLE_SETTINGS if s.key == key), None)
             if setting is not None:
                 value, error = validate_setting(setting, value)
                 if error:
-                    warn(f'entry "{key}": {terminal_text(error)}')
+                    warn(t("config_warn_entry", name=key, err=terminal_text(error)))
                     continue
             elif key in ("sync_remote_names", "sync_remote_hosts"):
                 if any(not isinstance(item, str) for item in value):
-                    warn(f'entry "{key}": {t("config_string_list")}')
+                    warn(t("config_warn_entry", name=key, err=t("config_string_list")))
                     continue
+            elif key == "apps" and not _valid_apps_config(value):
+                warn(t("config_warn_entry", name="apps", err=t("config_apps_invalid")))
+                continue
             elif key == "publication_excludes" and not valid_publication_excludes(value):
-                warn(f'entry "publication_excludes": {t("publication_excludes_invalid")}')
+                warn(
+                    t(
+                        "config_warn_entry",
+                        name="publication_excludes",
+                        err=t("publication_excludes_invalid"),
+                    )
+                )
                 continue
         cfg[key] = value
     # App-Tasten intern immer groß (Tastendruck wird ebenfalls großgezogen).
@@ -376,12 +486,14 @@ def app_label(app: dict | None) -> str:
     KeyError beenden. Die Fußzeile schreibt dann `? `, und die Einstellungsseite
     zeigt denselben Platzhalter.
     """
-    return (app if isinstance(app, dict) else {}).get("name") or "?"
+    value = (app if isinstance(app, dict) else {}).get("name")
+    return value if isinstance(value, str) and value else "?"
 
 
 def app_path(app: dict | None) -> str:
     """Programmpfad eines `apps`-Eintrags; fehlt er, bleibt der Text leer."""
-    return (app if isinstance(app, dict) else {}).get("path") or ""
+    value = (app if isinstance(app, dict) else {}).get("path")
+    return value if isinstance(value, str) else ""
 
 
 def setting_display(cfg: dict, key: str) -> str:
@@ -458,6 +570,8 @@ class RepoStatus:
     # Fehler überleben einen lokalen Refresh (carry_fetch_failure) — ein lokaler
     # Lesefehler wird dagegen bei jedem Refresh neu festgestellt oder ist weg.
     fetch_error: bool = False
+    removed_fetch_remotes: list[str] = field(default_factory=list)
+    scan_verify_error: str = ""
     branches: list = field(default_factory=list)  # BranchInfo; vollständiges lokales Inventar
     branches_scanned: bool = False
     branches_error: str = ""
@@ -617,6 +731,8 @@ class RemoteStatus:
     fetch_outcome: str = ""
     fetch_error_long: str = ""
     fetch_error_detail: str = ""
+    fetch_block_detail: str = ""
+    fetch_timeout_seconds: int = 0
     fetched_at: str = ""
     content_equal: bool | None = None
     content_excludes: list[str] = field(default_factory=list)
@@ -1218,7 +1334,7 @@ def fetch_remote_safely(
     rows = [line.split("\t", 1) for line in advertised.stdout.splitlines() if line.strip()]
     if any(len(row) != 2 for row in rows):
         return subprocess.CompletedProcess(
-            advertised.args, 128, advertised.stdout, "ambiguous remote branch"
+            advertised.args, 128, advertised.stdout, t("err_fetch_ambiguous_branch")
         )
     # Das zweite Argument von `ls-remote` ist KEIN Ref-Name, sondern ein Muster,
     # das auf das ENDE eines Refs passt — ab dem Anfang oder ab einem
@@ -1233,12 +1349,12 @@ def fetch_remote_safely(
     matches = [row for row in rows if row[1] == source_ref]
     if len(matches) > 1:
         return subprocess.CompletedProcess(
-            advertised.args, 128, advertised.stdout, "ambiguous remote branch"
+            advertised.args, 128, advertised.stdout, t("err_fetch_ambiguous_branch")
         )
     source_oid = matches[0][0] if matches else None
     if source_oid is not None and not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", source_oid):
         return subprocess.CompletedProcess(
-            advertised.args, 128, advertised.stdout, "invalid remote object ID"
+            advertised.args, 128, advertised.stdout, t("err_fetch_invalid_oid")
         )
 
     old_oid = (
@@ -1251,7 +1367,9 @@ def fetch_remote_safely(
 
     args = approved_fetch_args(remote, branch, source_oid)
     if args is None:
-        return subprocess.CompletedProcess(["git", "fetch"], 128, "", "unsafe fetch configuration")
+        return subprocess.CompletedProcess(
+            ["git", "fetch"], 128, "", t("err_fetch_unsafe_config")
+        )
     fetched = run_git_logged(repo, *args, timeout=timeout, env=TRANSFER_OBJECT_ENV)
     if fetched.returncode != 0:
         return fetched
@@ -1260,7 +1378,7 @@ def fetch_remote_safely(
     )
     if present.returncode != 0:
         return subprocess.CompletedProcess(
-            present.args, 128, present.stdout, "fetched object is unavailable"
+            present.args, 128, present.stdout, t("err_fetch_object_unavailable")
         )
     return record_tracking(source_oid, old_oid, old.returncode == 0)
 
@@ -1571,7 +1689,7 @@ def _real_index_signature(repo: Path, timeout: int) -> tuple | None:
     try:
         content_hash = hashlib.sha256(index.read_bytes()).hexdigest()
     except OSError as e:
-        raise CommitSafetyError("cannot read Git index: %s" % e) from e
+        raise CommitSafetyError(t("err_commit_read_index", err=_format_runtime_error(e))) from e
     return signature + (content_hash,)
 
 
@@ -1631,20 +1749,20 @@ def commit_selected(
     pre-commit-Hook des Repos läuft; ohne Angabe bleibt es beim selben Wert.
     """
     if not paths:
-        raise CommitSafetyError("no approved paths")
+        raise CommitSafetyError(t("err_commit_no_paths"))
     if has_unmerged_entries(repo, timeout):
-        raise CommitSafetyError("merge conflicts exist")
+        raise CommitSafetyError(t("err_commit_conflicts"))
     if repository_operation_in_progress(repo, timeout):
-        raise CommitSafetyError("a merge or sequencer operation is active")
+        raise CommitSafetyError(t("err_commit_operation"))
     real_before = _real_index_signature(repo, timeout)
     head_before = current_head(repo, timeout)
     head_ref_before = current_symbolic_head_ref(repo, timeout)
     if head_ref_before is None:
-        raise CommitSafetyError("detached HEAD")
+        raise CommitSafetyError(t("err_commit_detached"))
     if (expected_head is not _SIGNATURE_UNSET and head_before != expected_head) or (
         expected_ref is not _SIGNATURE_UNSET and head_ref_before != expected_ref
     ):
-        raise CommitSafetyError("HEAD changed after UI approval")
+        raise CommitSafetyError(t("err_commit_head_changed_ui"))
     approved = set(paths)
     with tempfile.TemporaryDirectory(prefix="gmf-index-") as temp:
         index_path = str(Path(temp) / "index")
@@ -1710,35 +1828,35 @@ def commit_selected(
         # jede gewöhnliche Änderung daneben blieb dann liegen
         # (Review-Fund 2026-09-03).
         if actual - approved:
-            raise CommitSafetyError("temporary index differs from approved paths")
+            raise CommitSafetyError(t("err_commit_temp_index_differs"))
         if not actual:
             # Kein einziger freigegebener Pfad trägt etwas bei. `git commit`
             # scheiterte hier mit seiner eigenen, in dieser Lage irreführenden
             # Meldung ("nothing to commit, working tree clean").
-            raise CommitSafetyError("the selected paths change nothing against HEAD")
+            raise CommitSafetyError(t("err_commit_nothing_changed"))
         tree_before = _required_git(repo, "write-tree", timeout=timeout, env=env).stdout.strip()
         if has_unmerged_entries(repo, timeout):
-            raise CommitSafetyError("merge conflicts appeared before commit")
+            raise CommitSafetyError(t("err_commit_conflicts_before"))
         if _real_index_signature(repo, timeout) != real_before:
-            raise CommitSafetyError("Git index changed during approval")
+            raise CommitSafetyError(t("err_commit_index_changed"))
         # Stage once more and compare the complete tree to catch worktree races.
         restaged = _stage_approved(repo, paths, timeout, env)
         if restaged.returncode != 0:
-            raise GitReadError("git add failed (exit %d)" % restaged.returncode)
+            raise GitReadError(t("err_git_cmd_failed", cmd="add", code=restaged.returncode))
         tree_after = _required_git(repo, "write-tree", timeout=timeout, env=env).stdout.strip()
         if tree_after != tree_before:
-            raise CommitSafetyError("approved files changed during commit preparation")
+            raise CommitSafetyError(t("err_commit_files_changed"))
         with _commit_index_guard(repo, timeout) as guards:
             if has_unmerged_entries(repo, timeout):
-                raise CommitSafetyError("merge conflicts appeared before commit")
+                raise CommitSafetyError(t("err_commit_conflicts_before"))
             if repository_operation_in_progress(repo, timeout):
-                raise CommitSafetyError("a merge or sequencer operation appeared before commit")
+                raise CommitSafetyError(t("err_commit_operation_before"))
             if _real_index_signature(repo, timeout) != real_before:
-                raise CommitSafetyError("Git index changed during approval")
+                raise CommitSafetyError(t("err_commit_index_changed"))
             if current_head(repo, timeout) != head_before:
-                raise CommitSafetyError("HEAD changed during commit preparation")
+                raise CommitSafetyError(t("err_commit_head_changed_prep"))
             if current_symbolic_head_ref(repo, timeout) != head_ref_before:
-                raise CommitSafetyError("HEAD branch changed during commit preparation")
+                raise CommitSafetyError(t("err_commit_branch_changed_prep"))
             return _execute_approved_commit(
                 repo,
                 paths,
@@ -1842,7 +1960,7 @@ def _execute_approved_commit(
 
     try:
         if _real_index_signature(repo, timeout) != real_before:
-            raise CommitSafetyError("Git changed the real index unexpectedly")
+            raise CommitSafetyError(t("err_commit_real_index_changed"))
         adopt_commit_in_real_index(
             repo,
             paths,
@@ -1882,9 +2000,9 @@ def _verify_failed_commit(
         raise CommitOutcomeUnknownError(str(exc)) from exc
     # Ein Hook kann den Branch selbst ändern, bevor er den äußeren Commit abbricht.
     if reflog_matches or moved:
-        raise CommitOutcomeUnknownError("repository changed although git commit reported failure")
+        raise CommitOutcomeUnknownError(t("err_commit_changed_after_failure"))
     if _real_index_signature(repo, timeout) != real_before:
-        raise CommitSafetyError("Git changed the real index unexpectedly")
+        raise CommitSafetyError(t("err_commit_real_index_changed"))
 
 
 def _stage_approved(
@@ -1967,7 +2085,7 @@ def _commit_reflog_proof(repo: Path, action: str, timeout: int) -> tuple[str, st
         if ref.startswith("refs/heads/")
     ]
     if len(matches) != 1:
-        raise CommitSafetyError("cannot identify the committed branch safely; check git log")
+        raise CommitSafetyError(t("err_commit_branch_unknown"))
     return matches[0]
 
 
@@ -2014,38 +2132,28 @@ def _verify_hooks_kept_approved_tree(
         # NICHT `head_before` des freigegebenen Branches. Bei mehreren Eltern
         # gibt es keinen sicheren Rücksetzpunkt und wir mutieren gar nichts.
         if len(actual_parents) > 1:
-            raise CommitOutcomeUnknownError(
-                "commit landed on another branch with ambiguous parents"
-            )
+            raise CommitOutcomeUnknownError(t("err_commit_other_branch_ambiguous"))
         restore_oid = actual_parents[0] if actual_parents else None
         if rollback_commit_ref(restore_oid).returncode == 0:
-            raise CommitSafetyError("commit landed on another branch and was rolled back")
-        raise CommitOutcomeUnknownError(
-            "commit landed on another branch and could not be rolled back"
-        )
+            raise CommitSafetyError(t("err_commit_other_branch_rolled_back"))
+        raise CommitOutcomeUnknownError(t("err_commit_other_branch_rollback_failed"))
     expected_parents = [] if head_before is None else [head_before]
     if actual_parents != expected_parents:
         if len(actual_parents) > 1:
-            raise CommitOutcomeUnknownError(
-                "the commit has ambiguous parents and was not rolled back"
-            )
+            raise CommitOutcomeUnknownError(t("err_commit_ambiguous_parents"))
         restore_oid = actual_parents[0] if actual_parents else None
         if rollback_commit_ref(restore_oid).returncode == 0:
-            raise CommitSafetyError("the commit has unexpected parents and was rolled back")
-        raise CommitOutcomeUnknownError(
-            "the commit has unexpected parents and could not be rolled back"
-        )
+            raise CommitSafetyError(t("err_commit_unexpected_parents_rolled_back"))
+        raise CommitOutcomeUnknownError(t("err_commit_unexpected_parents_rollback_failed"))
     committed_tree = _required_git(
         repo, "rev-parse", committed_head + "^{tree}", timeout=timeout, env=raw_env
     ).stdout.strip()
     if committed_tree != approved_tree:
         if rollback_commit_ref(head_before).returncode == 0:
-            raise CommitSafetyError("a hook changed the approved files; the commit was rolled back")
-        raise CommitOutcomeUnknownError("a hook changed the committed tree and rollback failed")
+            raise CommitSafetyError(t("err_commit_hook_rolled_back"))
+        raise CommitOutcomeUnknownError(t("err_commit_hook_rollback_failed"))
     if actual_ref != approved_ref or approved_oid != committed_head or head_now != committed_head:
-        raise CommitOutcomeUnknownError(
-            "HEAD branch changed after commit; commit remains on the approved branch"
-        )
+        raise CommitOutcomeUnknownError(t("err_commit_head_changed_after"))
     return committed_head
 
 
@@ -2083,23 +2191,21 @@ def finish_interrupted_commit(
             # den Ausgangsstand zurückstellen und erst dann hängen. Der zufällige
             # Marker belegt diese Mutation, auch wenn HEAD unverändert aussieht.
             if _commit_reflog_matches(repo, reflog_action, timeout):
-                raise CommitSafetyError("a hook commit exists on another branch; check git log")
+                raise CommitSafetyError(t("err_commit_hook_other_branch"))
         return False
     if approved_ref is not None and current_symbolic_head_ref(repo, timeout) != approved_ref:
-        raise CommitSafetyError("HEAD branch changed during interrupted commit; check git log")
+        raise CommitSafetyError(t("err_commit_head_interrupted"))
     if approved_tree is not None:
         # Zuerst nur lesend pruefen. `_verify_hooks_kept_approved_tree()` kann
         # zurueckrollen und ist hier deshalb absichtlich tabu.
         expected_parents = [] if head_before is None else [head_before]
         if commit_parents(repo, head_after, timeout) != expected_parents:
-            raise CommitSafetyError("the new commit has unexpected parents; check git log")
+            raise CommitSafetyError(t("err_commit_new_unexpected_parents"))
         committed_tree = _required_git(
             repo, "rev-parse", head_after + "^{tree}", timeout=timeout, env=RAW_OBJECT_ENV
         ).stdout.strip()
         if committed_tree != approved_tree:
-            raise CommitSafetyError(
-                "the new commit does not match the approved tree; check git log"
-            )
+            raise CommitSafetyError(t("err_commit_tree_mismatch"))
         # Selbst Basis+Baum beweisen nach dem Timeout nicht, dass dieser Commit
         # von unserem inzwischen beendeten Prozess stammt. Deshalb keine
         # Indexmutation; der Status bleibt bis zur manuellen Pruefung ehrlich.
@@ -2113,7 +2219,7 @@ def _git_reported_path(repo: Path, *args: str, timeout: int) -> Path:
     result = _required_git(repo, "rev-parse", *args, timeout=timeout)
     value = result.stdout.removesuffix("\n")
     if not value or "\0" in value:
-        raise GitReadError("Git returned an invalid path")
+        raise GitReadError(t("err_git_invalid_path"))
     path = Path(value)
     return path if path.is_absolute() else (repo / path).absolute()
 
@@ -2130,7 +2236,9 @@ def _acquire_git_lock(path: Path) -> tuple[int, tuple[int, int]]:
     try:
         fd = os.open(path, flags, 0o600)
     except OSError as exc:
-        raise CommitSafetyError("cannot lock %s: %s" % (path.name, exc)) from exc
+        raise CommitSafetyError(
+            t("err_commit_cannot_lock", name=path.name, err=_format_runtime_error(exc))
+        ) from exc
     info = os.fstat(fd)
     return fd, (info.st_dev, info.st_ino)
 
@@ -2202,7 +2310,7 @@ def adopt_commit_in_real_index(
     try:
         if external_guards:
             if [entry[0] for entry in held] != list(lock_paths[:1]):
-                raise CommitSafetyError("commit guard identity changed")
+                raise CommitSafetyError(t("err_commit_guard_changed"))
             lock_targets = lock_paths[1:]
         else:
             lock_targets = lock_paths
@@ -2211,14 +2319,14 @@ def adopt_commit_in_real_index(
             held.append((lock_path, acquired_fd, identity))
         index_fd = held[0][1]
         if index_fd is None:  # ausschließlich für den Typprüfer
-            raise CommitSafetyError("lost index lock")
+            raise CommitSafetyError(t("err_commit_lost_lock"))
         if _real_index_signature(repo, timeout) != expected_index_signature:
-            raise CommitSafetyError("Git index changed before real-index adoption")
+            raise CommitSafetyError(t("err_commit_index_before_adopt"))
         if (
             current_head(repo, timeout) != committed_head
             or current_symbolic_head_ref(repo, timeout) != approved_ref
         ):
-            raise CommitSafetyError("HEAD changed before real-index adoption")
+            raise CommitSafetyError(t("err_commit_head_before_adopt"))
 
         temp_fd, temp_name = tempfile.mkstemp(prefix="gmf-adopt-index-", dir=index.parent)
         os.close(temp_fd)
@@ -2236,7 +2344,7 @@ def adopt_commit_in_real_index(
                 env={**RAW_OBJECT_ENV, "GIT_INDEX_FILE": str(temp_index)},
             )
             if empty.returncode != 0:
-                raise GitReadError("git read-tree failed (exit %d)" % empty.returncode)
+                raise GitReadError(t("err_git_cmd_failed", cmd="read-tree", code=empty.returncode))
         updated = run_git(
             repo,
             *NO_GIT_HOOKS_ARGS,
@@ -2253,12 +2361,12 @@ def adopt_commit_in_real_index(
             },
         )
         if updated.returncode != 0:
-            raise GitReadError("git reset failed (exit %d)" % updated.returncode)
+            raise GitReadError(t("err_git_cmd_failed", cmd="reset", code=updated.returncode))
         if (
             current_head(repo, timeout) != committed_head
             or current_symbolic_head_ref(repo, timeout) != approved_ref
         ):
-            raise CommitSafetyError("HEAD changed during real-index adoption")
+            raise CommitSafetyError(t("err_commit_head_during_adopt"))
 
         content = temp_index.read_bytes()
         os.ftruncate(index_fd, 0)
@@ -2321,7 +2429,7 @@ def current_head(repo: Path, timeout: int) -> str | None:
         return r.stdout.strip()
     if r.returncode == 1:
         return None
-    raise GitReadError("git rev-parse HEAD failed (exit %d)" % r.returncode)
+    raise GitReadError(t("err_git_cmd_failed", cmd="rev-parse HEAD", code=r.returncode))
 
 
 def current_symbolic_head_ref(repo: Path, timeout: int) -> str | None:
@@ -2331,10 +2439,10 @@ def current_symbolic_head_ref(repo: Path, timeout: int) -> str | None:
         ref = result.stdout.strip()
         if ref.startswith("refs/heads/"):
             return ref
-        raise GitReadError("HEAD points outside refs/heads")
+        raise GitReadError(t("err_head_outside_refs_heads"))
     if result.returncode == 1:
         return None
-    raise GitReadError("git symbolic-ref HEAD failed (exit %d)" % result.returncode)
+    raise GitReadError(t("err_git_cmd_failed", cmd="symbolic-ref HEAD", code=result.returncode))
 
 
 def commit_parents(repo: Path, oid: str, timeout: int) -> list[str]:
@@ -2344,7 +2452,7 @@ def commit_parents(repo: Path, oid: str, timeout: int) -> list[str]:
     )
     fields = result.stdout.split()
     if not fields or fields[0] != oid:
-        raise GitReadError("git rev-list returned malformed parents")
+        raise GitReadError(t("err_rev_list_malformed_parents"))
     return fields[1:]
 
 
@@ -2392,12 +2500,12 @@ def read_stashes(repo: Path, timeout: int) -> list[StashEntry]:
     )
     fields = result.stdout.split("\0")
     if fields.pop() != "" or len(fields) % 3:
-        raise GitReadError("invalid stash list")
+        raise GitReadError(t("err_stash_invalid_list"))
     entries = []
     for i in range(0, len(fields), 3):
         oid, selector, subject = fields[i : i + 3]
         if not is_object_id(oid) or selector != f"stash@{{{i // 3}}}":
-            raise GitReadError("invalid stash identity")
+            raise GitReadError(t("err_stash_invalid_id"))
         entries.append(StashEntry(oid, selector, subject))
     return entries
 
@@ -2405,10 +2513,10 @@ def read_stashes(repo: Path, timeout: int) -> list[StashEntry]:
 def stash_files(repo: Path, oid: str, timeout: int) -> list[StashFile]:
     """Arbeitsbaum, Index und neue Dateien eines festgehaltenen Stashs erfassen."""
     if not is_object_id(oid):
-        raise GitReadError("invalid stash object ID")
+        raise GitReadError(t("err_stash_invalid_oid"))
     parents = commit_parents(repo, oid, timeout)
     if len(parents) not in (2, 3):
-        raise GitReadError("invalid stash parents")
+        raise GitReadError(t("err_stash_invalid_parents"))
     files: dict[str, dict] = {}
     layers: list[tuple[str, tuple[str, ...]]] = [
         ("working", (parents[0], oid)),
@@ -2438,10 +2546,10 @@ def stash_files(repo: Path, oid: str, timeout: int) -> list[StashFile]:
         )
         fields = result.stdout.split("\0")
         if fields.pop() != "" or len(fields) % 2:
-            raise GitReadError("invalid stash file list")
+            raise GitReadError(t("err_stash_invalid_file_list"))
         for code, path in zip(fields[::2], fields[1::2]):
             if not valid_relative_git_path(path) or code not in ("A", "M", "D", "T"):
-                raise GitReadError("invalid stash file")
+                raise GitReadError(t("err_stash_invalid_file"))
             item = files.setdefault(path, {})
             item[layer] = True if layer == "untracked" else code
     return [StashFile(path, **attributes) for path, attributes in sorted(files.items())]
@@ -2449,10 +2557,10 @@ def stash_files(repo: Path, oid: str, timeout: int) -> list[StashFile]:
 
 def stash_file_diff(repo: Path, oid: str, item: StashFile, timeout: int) -> list[str]:
     if not is_object_id(oid) or not valid_relative_git_path(item.path):
-        raise GitReadError("invalid stash file identity")
+        raise GitReadError(t("err_stash_invalid_file_id"))
     parents = commit_parents(repo, oid, timeout)
     if len(parents) not in (2, 3):
-        raise GitReadError("invalid stash parents")
+        raise GitReadError(t("err_stash_invalid_parents"))
     lines = []
     previous = None
     for layer, revisions, present in (
@@ -2667,8 +2775,11 @@ def print_stashes(
                     for line in preview["diff"]:
                         print("    " + line)
         return 0
-    except (GitReadError, OSError, subprocess.TimeoutExpired) as exc:
-        print(t("stash_preview_failed", e=terminal_text(exc)), file=sys.stderr)
+    except (GitReadError, OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        print(
+            t("stash_preview_failed", e=terminal_text(_format_runtime_error(exc))),
+            file=sys.stderr,
+        )
         return 2
 
 
@@ -3096,7 +3207,7 @@ def check_remote(repo: Path, name: str, timeout: int) -> tuple[str, int, str]:
     except subprocess.TimeoutExpired:
         return "timeout", 0, ""
     except (GitReadError, OSError, ValueError, RuntimeError) as exc:
-        return "unknown", 0, terminal_text(str(exc))[:160]
+        return "unknown", 0, terminal_text(_format_runtime_error(exc))[:160]
     if r.returncode == 0:
         refs = [line for line in r.stdout.splitlines() if line.strip()]
         return ("ok" if refs else "empty"), len(refs), ""
@@ -3144,7 +3255,11 @@ def remote_check_message(name: str, outcome: str, refs: int, detail: str, timeou
         return t("check_outcome_unknown", r=name)
     if outcome in ("dns", "unreachable", "server", "hostkey", "auth", "nokeychain", "gone"):
         return t("check_" + outcome, r=name)
-    return t("check_unknown", r=name, e=detail or outcome)
+    return t(
+        "check_unknown",
+        r=name,
+        e=detail or (t("err_unknown_short") if outcome == "unknown" else outcome),
+    )
 
 
 def summarize_fetch_failures(st: RepoStatus) -> None:
@@ -3514,10 +3629,11 @@ def timeout_message(exc: subprocess.TimeoutExpired) -> str:
     und die häufigsten Ursachen.
     """
     cmd = list(exc.cmd or [])
-    # Nach `git -C <repo>` können globale Optionen stehen. Die URL-Bindung
-    # verwendet etwa zwei `-c <key=value>`-Paare vor `fetch`/`push`; die Meldung
-    # soll trotzdem den verständlichen Unterbefehl nennen.
-    index = 3
+    if cmd and cmd[0] == "ssh":
+        return t("diff_ssh_timeout", s=int(exc.timeout or 0))
+    # Nach `git` können globale Optionen wie `-C <repo>` oder `-c <key=value>`
+    # stehen; die Meldung soll trotzdem den verständlichen Unterbefehl nennen.
+    index = 1 if cmd and cmd[0] == "git" else 0
     takes_value = {
         "-c",
         "--config-env",
@@ -3547,14 +3663,16 @@ class GitReadError(RuntimeError):
 class RepositoryScanError(RuntimeError):
     def __init__(self, path: Path, error: OSError | RuntimeError):
         self.path = path
-        self.detail = terminal_text(getattr(error, "strerror", None) or error)
+        self.error = error
+        self.detail = terminal_text(_format_runtime_error(error))
         super().__init__(self.message())
 
     def message(self, root: Path | None = None) -> str:
         path = self.path
         if root is not None and path.is_relative_to(root):
             path = path.relative_to(root)
-        return t("scan_incomplete", p=display_git_path(path), e=self.detail)
+        detail = terminal_text(_format_runtime_error(self.error))
+        return t("scan_incomplete", p=display_git_path(path), e=detail)
 
 
 def _required_git(
@@ -3562,7 +3680,7 @@ def _required_git(
 ) -> subprocess.CompletedProcess:
     r = run_git(repo, *args, timeout=timeout, env=env)
     if r.returncode != 0:
-        raise GitReadError("git %s failed (exit %d)" % (args[0], r.returncode))
+        raise GitReadError(t("err_git_cmd_failed", cmd=args[0], code=r.returncode))
     return r
 
 
@@ -3742,7 +3860,7 @@ def _effective_remote_urls(
     # unterscheiden. Unicode-Zeilentrenner bleiben Teil des URL-Wertes.
     urls = output.removesuffix("\n").split("\n")
     if not output.endswith("\n"):
-        raise GitReadError("remote target is empty or incomplete")
+        raise GitReadError(t("err_remote_target_empty"))
     if any("\n" in value for value in configured_urls):
         return configured_urls, [], "unsafe_url"
     if not all(urls):
@@ -3770,7 +3888,7 @@ def read_remote_configs(
 
     raw = _required_git(repo, "config", "--null", "--get-regexp", pattern, timeout=t_).stdout
     if not raw.endswith("\0"):
-        raise GitReadError("git config returned malformed remote settings")
+        raise GitReadError(t("err_remote_config_malformed"))
     settings_by_name: dict[str, list[tuple[str, str]]] = {}
     for record in raw[:-1].split("\0"):
         key, separator, value = record.partition("\n")
@@ -3786,7 +3904,7 @@ def read_remote_configs(
         # Ohne Config-Eintrag kann get-url auf eine ältere Datei in
         # $GIT_DIR/remotes zurückfallen, die git remote nicht inventarisiert.
         if remote_name not in settings_by_name:
-            raise GitReadError("remote configuration missing")
+            raise GitReadError(t("err_remote_config_missing"))
         fetch_r = _required_git(repo, "remote", "get-url", "--all", "--", remote_name, timeout=t_)
         push_r = _required_git(
             repo, "remote", "get-url", "--push", "--all", "--", remote_name, timeout=t_
@@ -3912,14 +4030,14 @@ def branch_delta(repo: Path, ref: str, timeout: int) -> tuple[int, int]:
     )
     if r.returncode != 0:
         if repo_has_head(repo, timeout):
-            raise GitReadError("git rev-list failed (exit %d)" % r.returncode)
+            raise GitReadError(t("err_git_cmd_failed", cmd="rev-list", code=r.returncode))
         counted = _required_git(
             repo, "rev-list", "--count", ref, timeout=timeout, env=NO_REPLACE_ENV
         )
         return 0, int(counted.stdout.strip())
     values = r.stdout.split()
     if len(values) != 2:
-        raise GitReadError("git rev-list returned malformed output")
+        raise GitReadError(t("err_rev_list_malformed"))
     return int(values[0]), int(values[1])
 
 
@@ -4002,8 +4120,15 @@ def compare_publication_content(
         env=TRANSFER_OBJECT_ENV,
     )
     if result.returncode not in (0, 1):
-        raise GitReadError("git diff failed (exit %d)" % result.returncode)
+        raise GitReadError(t("err_git_cmd_failed", cmd="diff", code=result.returncode))
     return result.returncode == 0, paths
+
+
+class FetchFailure(NamedTuple):
+    outcome: str
+    error_long: str
+    error_detail: str
+    block_detail: str = ""
 
 
 def collect_remote_statuses(
@@ -4012,7 +4137,7 @@ def collect_remote_statuses(
     sync_remote: str | None,
     cfg: dict,
     configs: dict[str, RemoteConfig] | None = None,
-    fetch_failures: dict[str, tuple[str, str, str]] | None = None,
+    fetch_failures: Mapping[str, FetchFailure] | None = None,
     head_oid: str | None = "",
 ) -> list[RemoteStatus]:
     """Alle Remotes samt Branch-Delta lesen; öffentliche Remotes immer zuletzt.
@@ -4026,14 +4151,25 @@ def collect_remote_statuses(
     failures = fetch_failures or {}
     for name, remote in configs.items():
         state = remote_status_from_config(remote, sync_remote, branch)
-        failure = failures.get(name, ("", "", ""))
-        state.fetch_failed = name in failures
-        state.fetch_outcome, state.fetch_error_long, state.fetch_error_detail = failure
+        failure = failures.get(name)
+        state.fetch_failed = failure is not None
+        if failure is not None:
+            state.fetch_outcome = failure.outcome
+            state.fetch_error_long = failure.error_long
+            state.fetch_error_detail = failure.error_detail
+            state.fetch_block_detail = failure.block_detail
+            state.fetch_timeout_seconds = cfg["fetch_timeout"]
+        else:
+            state.fetch_outcome = ""
+            state.fetch_error_long = ""
+            state.fetch_error_detail = ""
+            state.fetch_block_detail = ""
+            state.fetch_timeout_seconds = 0
         if branch not in ("?", "(detached)"):
             ref = f"refs/remotes/{name}/{branch}"
             r = run_git(repo, "show-ref", "--verify", "--quiet", ref, timeout=cfg["git_timeout"])
             if r.returncode not in (0, 1):
-                raise GitReadError("git show-ref failed (exit %d)" % r.returncode)
+                raise GitReadError(t("err_git_cmd_failed", cmd="show-ref", code=r.returncode))
             state.branch_exists = r.returncode == 0
             if state.branch_exists:
                 state.ahead, state.behind = branch_delta(repo, ref, cfg["git_timeout"])
@@ -4051,7 +4187,7 @@ def collect_remote_statuses(
                             ValueError,
                             subprocess.SubprocessError,
                         ) as exc:
-                            state.content_error = str(exc)
+                            state.content_error = _format_runtime_error(exc)
         states.append(state)
     # Sync-Remote zuerst; GitHub unabhängig vom tatsächlichen Namen ganz rechts.
     states.sort(key=lambda r: (r.public, not r.is_sync, r.name.lower()))
@@ -4085,13 +4221,13 @@ def read_branches(repo: Path, cfg: dict, *, strict: bool = False) -> list[Branch
     r = run_git(repo, "branch", "--format=" + "%00".join(fields), timeout=t_, env=NO_REPLACE_ENV)
     if r.returncode != 0:
         if strict:
-            raise GitReadError("git branch failed (exit %d)" % r.returncode)
+            raise GitReadError(t("err_git_cmd_failed", cmd="branch", code=r.returncode))
         return []
     merged_r = run_git(
         repo, "branch", "--merged", "HEAD", "--format=%(refname)", timeout=t_, env=NO_REPLACE_ENV
     )
     if merged_r.returncode != 0 and strict and repo_has_head(repo, t_):
-        raise GitReadError("git branch --merged failed (exit %d)" % merged_r.returncode)
+        raise GitReadError(t("err_git_cmd_failed", cmd="branch --merged", code=merged_r.returncode))
 
     def branch_name(ref: str) -> str:
         return ref[len("refs/heads/") :] if ref.startswith("refs/heads/") else ref
@@ -4104,7 +4240,7 @@ def read_branches(repo: Path, cfg: dict, *, strict: bool = False) -> list[Branch
         parts = line.split("\0")
         if len(parts) != 9:
             if strict:
-                raise GitReadError("git branch returned malformed output")
+                raise GitReadError(t("err_branch_malformed"))
             continue
         head, ref, upstream, track, oid, date, subject, upstream_remote, upstream_ref = parts
         # `git branch` liefert bei detached HEAD zusätzlich eine virtuelle
@@ -4161,10 +4297,10 @@ def read_ref_snapshot(repo: Path, timeout: int) -> dict[str, tuple[str, str]]:
             continue
         fields = line.split("\0")
         if len(fields) != 3 or not is_object_id(fields[1]):
-            raise GitReadError("git for-each-ref returned malformed inventory")
+            raise GitReadError(t("err_inv_for_each_ref_malformed"))
         name, oid, symref = fields
         if not name.startswith(("refs/heads/", "refs/remotes/")) or name in refs:
-            raise GitReadError("git for-each-ref returned ambiguous inventory")
+            raise GitReadError(t("err_inv_for_each_ref_ambiguous"))
         refs[name] = (oid, symref)
     return refs
 
@@ -4185,10 +4321,10 @@ def read_branch_inventory(repo: Path, cfg: dict) -> list[BranchInfo]:
     if len(expected) != len(branches) or expected != {
         "refs/heads/" + branch.name: branch.oid for branch in branches
     }:
-        raise GitReadError("local branches changed during inventory")
+        raise GitReadError(t("err_inv_branches_changed"))
     expected_current = head_ref.removeprefix("refs/heads/") if head_ref in expected else None
     if next((b.name for b in branches if b.is_head), None) != expected_current:
-        raise GitReadError("checked-out branch changed during inventory")
+        raise GitReadError(t("err_inv_checked_out_changed"))
     remote_oids = sorted(
         {
             oid
@@ -4200,7 +4336,7 @@ def read_branch_inventory(repo: Path, cfg: dict) -> list[BranchInfo]:
         repo, "rev-parse", "--is-shallow-repository", timeout=timeout
     ).stdout.strip()
     if shallow_value not in ("true", "false"):
-        raise GitReadError("git rev-parse returned malformed shallow state")
+        raise GitReadError(t("err_inv_shallow_malformed"))
     shallow = shallow_value == "true"
     # Nur identische OIDs unter DIESEM Ref-Snapshot teilen ihre Graph-Zählung.
     # Die Ref-/HEAD-Nachprüfungen bleiben nötig; kein Cache über Scans hinweg.
@@ -4218,17 +4354,17 @@ def read_branch_inventory(repo: Path, cfg: dict) -> list[BranchInfo]:
             )
             value = counted.stdout.strip()
             if not _NUMBER_RE.fullmatch(value):
-                raise GitReadError("git rev-list returned malformed branch coverage")
+                raise GitReadError(t("err_inv_coverage_malformed"))
             counts[branch.oid] = int(value)
         count = counts[branch.oid]
         branch.coverage = "covered" if not count else ("unknown" if shallow else "uncovered")
         branch.uncovered_commits = None if branch.coverage == "unknown" else count
     if read_ref_snapshot(repo, timeout) != refs:
-        raise GitReadError("refs changed during branch inventory")
+        raise GitReadError(t("err_inv_refs_changed"))
     if current_symbolic_head_ref(repo, timeout) != head_ref or (
         head_ref is None and current_head(repo, timeout) != detached_oid
     ):
-        raise GitReadError("HEAD changed during branch inventory")
+        raise GitReadError(t("err_inv_head_changed"))
     return branches
 
 
@@ -4299,7 +4435,7 @@ def file_diff(
     else:
         head = current_head(repo, timeout)
         if head is not None and not is_object_id(head):
-            raise GitReadError("HEAD identity unknown during diff")
+            raise GitReadError(t("err_diff_head_unknown"))
         if mode == "staged":
             r = run_git(
                 repo,
@@ -4312,7 +4448,7 @@ def file_diff(
                 env=env,
             )
             if head is None and current_head(repo, timeout) is not None:
-                raise GitReadError("HEAD changed during unborn staged diff")
+                raise GitReadError(t("err_diff_head_unborn_changed"))
         elif code == "U" and (
             head is None
             or not _required_git(
@@ -4362,7 +4498,7 @@ def print_file_diff(root: str, path: str, mode: str, *, as_json: bool = False) -
         if not ok:
             error, text = text or t("diff_failed_exit", c="?"), ""
     except (GitReadError, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
-        error = str(exc)
+        error = _format_runtime_error(exc)
     text = "\n".join(terminal_text(line) for line in text.split("\n"))
     error = terminal_text(redact_remote_error(error))
     if as_json:
@@ -4447,7 +4583,7 @@ def remote_removal_facts(repo: Path, name: str, cfg: dict) -> RemoteRemovalFacts
             continue
         fields = record.split("\0", 2)
         if len(fields) != 3:
-            raise GitReadError("git for-each-ref returned an incomplete record")
+            raise GitReadError(t("err_for_each_ref_incomplete"))
         refname, object_id, symref = fields
         if refname:
             ref_snapshot.append((refname, object_id, symref))
@@ -4482,14 +4618,14 @@ def display_remote_url(url: str) -> str:
     try:
         return _display_remote_address(raw, _parse_remote_address(raw))
     except ValueError:
-        return "(invalid remote target)"
+        return t("err_remote_invalid_target")
 
 
 def _display_remote_address(raw: str, address: _RemoteAddress) -> str:
     # Externe Remote-Helper erhalten nach ``transport::`` beliebige Befehlsdaten.
     # Deren Grammatik kennt gmf nicht; Optionen oder Payload können Secrets sein.
     if address.kind == "helper":
-        return "(remote helper hidden)"
+        return t("err_remote_helper_hidden")
     if address.kind == "scp":
         return terminal_text(raw.split("?", 1)[0].split("#", 1)[0])
     parsed = address.url
@@ -4504,7 +4640,7 @@ def _display_remote_address(raw: str, address: _RemoteAddress) -> str:
             return terminal_text(clean)
         hostname = parsed.hostname
         if not hostname:
-            return terminal_text(f"{parsed.scheme}://(invalid target)")
+            return terminal_text(t("err_invalid_target_scheme", scheme=parsed.scheme))
         host = f"[{hostname}]" if ":" in hostname else hostname
         try:
             port = parsed.port
@@ -4521,7 +4657,7 @@ def _display_remote_address(raw: str, address: _RemoteAddress) -> str:
         clean = urllib.parse.urlunsplit((parsed.scheme, user + host, parsed.path, "", ""))
         return terminal_text(clean)
     except (UnicodeError, ValueError):
-        return terminal_text("(invalid remote target)")
+        return terminal_text(t("err_remote_invalid_target"))
 
 
 def github_web_urls(remote: RemoteConfig) -> list[str]:
@@ -4746,7 +4882,7 @@ def _remote_info_specs(st: RepoStatus, cfg: dict) -> tuple[list[InfoBlockSpec], 
     # diesen Abschnitt degradieren — die Branches darunter bleiben nutzbar.
     except (GitReadError, OSError, ValueError, subprocess.SubprocessError) as exc:
         configs = {}
-        remote_note = t("info_remote_error", e=terminal_text(exc))
+        remote_note = t("info_remote_error", e=terminal_text(_format_runtime_error(exc)))
 
     branch = terminal_text(st.branch)
     states = {remote.name: remote for remote in st.remotes}
@@ -5034,7 +5170,7 @@ def _read_transfer_worktree(repo: Path, approved_ref: str, timeout: int) -> _Tra
     env = TRANSFER_OBJECT_ENV
     branch = _required_git(repo, "symbolic-ref", "-q", "HEAD", timeout=timeout, env=env)
     if branch.stdout.strip() != approved_ref:
-        raise GitReadError("current branch changed during transfer preflight")
+        raise GitReadError(t("err_transfer_branch_changed"))
     head = _required_git(repo, "rev-parse", "--verify", approved_ref, timeout=timeout, env=env)
     index = _required_git(repo, "write-tree", timeout=timeout, env=env)
     status = _required_git(repo, *WORKTREE_STATUS_ARGS, timeout=timeout, env=env)
@@ -5256,7 +5392,9 @@ def path_identity(path: Path) -> tuple:
         return ("inode", info.st_dev, info.st_ino)
     except OSError as exc:
         if exc.errno == errno.ELOOP:
-            raise GitReadError(f"cannot resolve topology path {path}: {exc}") from exc
+            raise GitReadError(
+                t("err_topology_path", path=path, err=_format_runtime_error(exc))
+            ) from exc
         return ("path", str(_resolve_topology_path(path)))
 
 
@@ -5264,7 +5402,9 @@ def _resolve_topology_path(path: Path) -> Path:
     try:
         return path.resolve()
     except (OSError, RuntimeError) as exc:
-        raise GitReadError(f"cannot resolve topology path {path}: {exc}") from exc
+        raise GitReadError(
+            t("err_topology_path", path=path, err=_format_runtime_error(exc))
+        ) from exc
 
 
 def path_in_root(path: Path, root: Path) -> bool:
@@ -5279,7 +5419,7 @@ def path_in_root(path: Path, root: Path) -> bool:
 
 def parse_worktrees(output: str) -> list[WorktreeInfo]:
     if output and not output.endswith("\0\0"):
-        raise GitReadError("incomplete worktree record")
+        raise GitReadError(t("err_wt_incomplete"))
     records = []
     fields: dict[str, str | None] = {}
     known = {"worktree", "HEAD", "branch", "bare", "detached", "locked", "prunable"}
@@ -5287,21 +5427,21 @@ def parse_worktrees(output: str) -> list[WorktreeInfo]:
         if item:
             key, separator, value = item.partition(" ")
             if not fields and key != "worktree":
-                raise GitReadError("worktree record has no path")
+                raise GitReadError(t("err_wt_no_path"))
             if key in known:
                 if key in fields:
-                    raise GitReadError("duplicate worktree attribute")
+                    raise GitReadError(t("err_wt_dup_attr"))
                 fields[key] = value if separator else None
             continue
         if not fields:
             continue
         path = fields.get("worktree")
         if not path or not Path(path).is_absolute():
-            raise GitReadError("invalid worktree path")
+            raise GitReadError(t("err_wt_invalid_path"))
         bare, detached = "bare" in fields, "detached" in fields
         oid, branch = fields.get("HEAD"), fields.get("branch", "")
         if bare and (detached or oid is not None or branch):
-            raise GitReadError("conflicting bare worktree state")
+            raise GitReadError(t("err_wt_bare_conflict"))
         if not bare:
             if not is_object_id(oid) or (
                 not detached
@@ -5311,9 +5451,9 @@ def parse_worktrees(output: str) -> list[WorktreeInfo]:
                     and _valid_refspec_pattern(branch)
                 )
             ):
-                raise GitReadError("invalid worktree HEAD")
+                raise GitReadError(t("err_wt_invalid_head"))
             if detached and branch:
-                raise GitReadError("conflicting worktree branch state")
+                raise GitReadError(t("err_wt_branch_conflict"))
         records.append(
             WorktreeInfo(
                 Path(path),
@@ -5329,7 +5469,7 @@ def parse_worktrees(output: str) -> list[WorktreeInfo]:
         )
         fields = {}
     if fields or len({str(entry.path) for entry in records}) != len(records):
-        raise GitReadError("incomplete or duplicate worktree record")
+        raise GitReadError(t("err_wt_incomplete_or_dup"))
     return records
 
 
@@ -5341,7 +5481,7 @@ def collect_worktrees(st: RepoStatus, root: Path, cfg: dict) -> None:
     result = _required_git(st.path, "worktree", "list", "--porcelain", "-z", timeout=timeout)
     entries = parse_worktrees(result.stdout)
     if not entries:
-        raise GitReadError("worktree registry is empty")
+        raise GitReadError(t("err_wt_empty"))
     current = path_identity(st.path)
     for entry in entries:
         entry.is_current = path_identity(entry.path) == current
@@ -5353,9 +5493,9 @@ def collect_worktrees(st: RepoStatus, root: Path, cfg: dict) -> None:
         except OSError:
             entry.present = None
     if not any(entry.is_current and not entry.bare for entry in entries):
-        raise GitReadError("current worktree absent from registry")
+        raise GitReadError(t("err_wt_absent"))
     if sum(entry.is_current for entry in entries) != 1:
-        raise GitReadError("current worktree is ambiguous in registry")
+        raise GitReadError(t("err_wt_ambiguous"))
     st.common_dir, st.worktree_family_id, st.worktrees = common, family, entries
     st.worktrees_measured_at = utc_now()
 
@@ -5385,11 +5525,11 @@ def read_index_entries(repo: Path, timeout: int) -> dict:
             or fields[2] not in ("0", "1", "2", "3")
             or not valid_relative_git_path(path)
         ):
-            raise GitReadError("invalid index entry")
+            raise GitReadError(t("err_sub_invalid_index"))
         value = (fields[0], fields[1], int(fields[2]))
         bucket = entries.setdefault(path, [])
         if any(entry[2] == value[2] for entry in bucket):
-            raise GitReadError("duplicate index stage")
+            raise GitReadError(t("err_sub_dup_stage"))
         bucket.append(value)
     return entries
 
@@ -5398,7 +5538,7 @@ def read_head_gitlinks(repo: Path, oid: str | None, paths: set, timeout: int) ->
     if oid is None or not paths:
         return {}
     if not is_object_id(oid):
-        raise GitReadError("HEAD identity unknown during submodule inventory")
+        raise GitReadError(t("err_sub_head_unknown"))
     result = _required_git(
         repo,
         "ls-tree",
@@ -5418,10 +5558,10 @@ def read_head_gitlinks(repo: Path, oid: str | None, paths: set, timeout: int) ->
         header, separator, path = record.partition("\t")
         fields = header.split(" ")
         if not separator or len(fields) != 3:
-            raise GitReadError("invalid tree entry")
+            raise GitReadError(t("err_sub_invalid_tree"))
         if fields[0] == "160000":
             if fields[1] != "commit" or not is_object_id(fields[2]) or path in links:
-                raise GitReadError("invalid submodule tree entry")
+                raise GitReadError(t("err_sub_invalid_sub_tree"))
             links[path] = fields[2]
     return links
 
@@ -5450,12 +5590,12 @@ def collect_submodules(st: RepoStatus, cfg: dict) -> None:
         child = st.path / path
         try:
             if not path_in_root(child, st.path):
-                raise GitReadError("submodule path leaves parent worktree")
+                raise GitReadError(t("err_sub_leaves_root"))
             if any(
                 (st.path.joinpath(*Path(path).parts[:index])).is_symlink()
                 for index in range(1, len(Path(path).parts))
             ):
-                raise GitReadError("submodule path traverses a symlink")
+                raise GitReadError(t("err_sub_symlink"))
             try:
                 info = child.lstat()
             except FileNotFoundError:
@@ -5466,7 +5606,7 @@ def collect_submodules(st: RepoStatus, cfg: dict) -> None:
             if module.worktree_kind == "directory" and (child / ".git").exists():
                 actual = _git_reported_path(child, "--show-toplevel", timeout=timeout)
                 if path_identity(actual) != path_identity(child):
-                    raise GitReadError("submodule path is not its repository root")
+                    raise GitReadError(t("err_sub_not_root"))
                 module.initialized = True
                 module.worktree_kind = "repository"
                 module.checked_out_oid = current_head(child, timeout)
@@ -5480,9 +5620,9 @@ def collect_submodules(st: RepoStatus, cfg: dict) -> None:
                 )
                 module.operation = repository_operation(child, timeout)
                 if current_head(child, timeout) != module.checked_out_oid:
-                    raise GitReadError("submodule HEAD changed during inventory")
+                    raise GitReadError(t("err_sub_head_changed"))
         except (GitReadError, OSError, ValueError, subprocess.SubprocessError) as exc:
-            module.error = str(exc)
+            module.error = _format_runtime_error(exc)
         modules.append(module)
     if paths:
         after = read_index_entries(st.path, timeout)
@@ -5498,7 +5638,7 @@ def collect_submodules(st: RepoStatus, cfg: dict) -> None:
             or current_symbolic_head_ref(st.path, timeout)
             != (None if st.branch == "(detached)" else "refs/heads/" + st.branch)
         ):
-            raise GitReadError("parent HEAD or submodule index changed during inventory")
+            raise GitReadError(t("err_sub_parent_changed"))
     st.submodules, st.submodules_scanned = modules, True
 
 
@@ -5506,11 +5646,11 @@ def collect_topology(st: RepoStatus, root: Path, cfg: dict) -> None:
     try:
         collect_worktrees(st, root, cfg)
     except (GitReadError, OSError, ValueError, subprocess.SubprocessError) as exc:
-        st.worktrees_error = str(exc)
+        st.worktrees_error = _format_runtime_error(exc)
     try:
         collect_submodules(st, cfg)
     except (GitReadError, OSError, ValueError, subprocess.SubprocessError) as exc:
-        st.submodules_error = str(exc)
+        st.submodules_error = _format_runtime_error(exc)
 
 
 def worktree_summary(st: RepoStatus) -> str:
@@ -5806,7 +5946,7 @@ def collect_status(
         st.remote_state = "error"
         st.fetch_error = False
     except (GitReadError, OSError, ValueError, subprocess.SubprocessError) as exc:
-        st.error = str(exc)
+        st.error = _format_runtime_error(exc)
         st.remote_state = "error"
         st.fetch_error = False
     if scan_refs is not None:
@@ -5821,13 +5961,13 @@ def _refresh_scan_remotes(
     configs: dict[str, RemoteConfig],
     cfg: dict,
     fetch_remote: str | None,
-) -> tuple[dict[str, RemoteConfig], dict[str, tuple[str, str, str]], dict[str, str]]:
+) -> tuple[dict[str, RemoteConfig], dict[str, FetchFailure], dict[str, str]]:
     repo = st.path
     t_ = cfg["git_timeout"]
-    fetch_failures: dict[str, tuple[str, str, str]] = {}
+    fetch_failures: dict[str, FetchFailure] = {}
     fetch_times: dict[str, str] = {}
     if fetch_remote is not None and fetch_remote not in configs:
-        fetch_failures[fetch_remote] = (
+        fetch_failures[fetch_remote] = FetchFailure(
             "changed",
             remote_check_message(fetch_remote, "changed", 0, "", t_),
             "",
@@ -5847,10 +5987,11 @@ def _refresh_scan_remotes(
             blocked = fetch_remote_block_reason(repo, remote, st.branch, t_)
             if blocked is not None:
                 block_reason, block_detail = blocked
-                fetch_failures[name] = (
+                fetch_failures[name] = FetchFailure(
                     block_reason,
                     remote_check_message(name, block_reason, 0, block_detail, cfg["fetch_timeout"]),
                     "",
+                    block_detail,
                 )
                 continue
             try:
@@ -5875,7 +6016,7 @@ def _refresh_scan_remotes(
                     keychain_helper=remote_uses_keychain_helper(repo, name, cfg["git_timeout"]),
                 )
                 detail = last_error_line(fetched)
-            fetch_failures[name] = (
+            fetch_failures[name] = FetchFailure(
                 outcome,
                 remote_check_message(name, outcome, 0, detail, cfg["fetch_timeout"]),
                 detail,
@@ -5888,7 +6029,7 @@ def _refresh_scan_remotes(
         for name in set(fetched_configs) | set(configs):
             if fetched_configs.get(name) != configs.get(name):
                 fetch_times.pop(name, None)
-                fetch_failures[name] = (
+                fetch_failures[name] = FetchFailure(
                     "changed",
                     remote_check_message(name, "changed", 0, "", cfg["fetch_timeout"]),
                     "",
@@ -5901,7 +6042,7 @@ def _measure_scan_graph(
     st: RepoStatus,
     cfg: dict,
     configs: dict[str, RemoteConfig],
-    fetch_failures: dict[str, tuple[str, str, str]],
+    fetch_failures: Mapping[str, FetchFailure],
     fetch_times: dict[str, str],
     detached: bool,
 ) -> None:
@@ -5922,23 +6063,21 @@ def _measure_scan_graph(
         st.branches_scanned = True
     except (GitReadError, OSError, ValueError, subprocess.SubprocessError) as exc:
         st.branches = []
-        st.branches_error = str(exc)
+        st.branches_error = _format_runtime_error(exc)
     summarize_fetch_failures(st)
-    removed_during_fetch = set(fetch_failures) - set(configs)
+    removed_during_fetch = sorted(set(fetch_failures) - set(configs))
+    st.removed_fetch_remotes = removed_during_fetch
     if removed_during_fetch:
         messages = [
             remote_check_message(name, "changed", 0, "", cfg["fetch_timeout"])
-            for name in sorted(removed_during_fetch)
+            for name in removed_during_fetch
         ]
         st.error = "; ".join(
             filter(
                 None,
                 [
                     st.error,
-                    *(
-                        remote_failure_short(name, "changed")
-                        for name in sorted(removed_during_fetch)
-                    ),
+                    *(remote_failure_short(name, "changed") for name in removed_during_fetch),
                 ],
             )
         )
@@ -5977,11 +6116,12 @@ def _verify_scan_measurement(
         if read_ref_snapshot(repo, timeout) != scan_refs:
             raise GitReadError(t("scan_refs_changed"))
     except (GitReadError, OSError, ValueError, subprocess.SubprocessError) as exc:
-        detail = str(exc)
+        detail = _format_runtime_error(exc)
         st.head_oid = ""
         st.branches = []
         st.branches_scanned = False
         st.branches_error = detail
+        st.scan_verify_error = detail
         if not st.error or st.fetch_error:
             st.error = detail
         st.error_long = " ".join(dict.fromkeys(filter(None, [st.error, st.error_long, detail])))
@@ -6027,6 +6167,88 @@ def carry_fetch_times(old: RepoStatus, new: RepoStatus, refetched: str | None = 
                 remote.fetched_at = before.fetched_at
 
 
+def relocalize_repo_status(status: RepoStatus, fallback_timeout: int) -> None:
+    """Baut bereits formatierte Fehlertexte eines RepoStatus für die aktive Sprache neu auf."""
+    for remote in status.remotes:
+        if remote.content_error:
+            remote.content_error = str(localize_repo_error(remote.content_error, t))
+        if remote.fetch_error_detail:
+            remote.fetch_error_detail = str(localize_repo_error(remote.fetch_error_detail, t))
+        if remote.fetch_failed:
+            detail = remote.fetch_block_detail or remote.fetch_error_detail
+            remote_timeout = remote.fetch_timeout_seconds or fallback_timeout
+            remote.fetch_error_long = remote_check_message(
+                remote.name,
+                remote.fetch_outcome or "unknown",
+                0,
+                detail,
+                remote_timeout,
+            )
+    for module in status.submodules:
+        if module.error:
+            module.error = str(localize_repo_error(module.error, t))
+    if status.branches_error:
+        status.branches_error = str(localize_repo_error(status.branches_error, t))
+    if status.worktrees_error:
+        status.worktrees_error = str(localize_repo_error(status.worktrees_error, t))
+    if status.submodules_error:
+        status.submodules_error = str(localize_repo_error(status.submodules_error, t))
+    if status.fetch_error:
+        status.error = ""
+        status.error_long = ""
+        status.error_detail = ""
+        summarize_fetch_failures(status)
+        if status.removed_fetch_remotes:
+            messages = [
+                remote_check_message(name, "changed", 0, "", fallback_timeout)
+                for name in status.removed_fetch_remotes
+            ]
+            status.error = "; ".join(
+                filter(
+                    None,
+                    [
+                        status.error,
+                        *(
+                            remote_failure_short(name, "changed")
+                            for name in status.removed_fetch_remotes
+                        ),
+                    ],
+                )
+            )
+            status.error_long = " ".join(filter(None, [status.error_long, *messages]))
+            status.remote_state = "error"
+            status.fetch_error = True
+    elif status.error:
+        status.error = str(localize_repo_error(status.error, t))
+        if status.scan_verify_error:
+            status.scan_verify_error = str(localize_repo_error(status.scan_verify_error, t))
+        parts = [status.error]
+        for remote in status.remotes:
+            if remote.fetch_failed and remote.fetch_error_long:
+                parts.append(remote.fetch_error_long)
+        for name in status.removed_fetch_remotes:
+            parts.append(remote_check_message(name, "changed", 0, "", fallback_timeout))
+        if status.scan_verify_error:
+            parts.append(status.scan_verify_error)
+        if status.error_long:
+            if len(parts) > 1 or status.scan_verify_error:
+                status.error_long = " ".join(dict.fromkeys(filter(None, parts)))
+            else:
+                status.error_long = str(localize_repo_error(status.error_long, t))
+        if status.error_detail:
+            remote_details = [
+                f"{remote.name}: {remote.fetch_error_detail}"
+                for remote in status.remotes
+                if remote.fetch_failed and remote.fetch_error_detail
+            ]
+            if remote_details:
+                status.error_detail = " | ".join(remote_details)
+            else:
+                status.error_detail = str(localize_repo_error(status.error_detail, t))
+    elif status.error_detail:
+        status.error_detail = str(localize_repo_error(status.error_detail, t))
+
+
 def carry_fetch_failure(old: RepoStatus, new: RepoStatus, refetched: str | None = None) -> None:
     """Einen bekannten Fetch-Fehler in den frisch gelesenen Zustand übernehmen.
 
@@ -6062,6 +6284,8 @@ def carry_fetch_failure(old: RepoStatus, new: RepoStatus, refetched: str | None 
             remote.fetch_outcome = previous.fetch_outcome
             remote.fetch_error_long = previous.fetch_error_long
             remote.fetch_error_detail = previous.fetch_error_detail
+            remote.fetch_block_detail = previous.fetch_block_detail
+            remote.fetch_timeout_seconds = previous.fetch_timeout_seconds
     if not new.error or new.fetch_error:
         # Neu aus den tatsächlich verbleibenden Remotes zusammensetzen. Der alte
         # Sammeltext könnte noch ein inzwischen erfolgreich refetchtes Remote
@@ -6369,7 +6593,10 @@ def _remote_root(local_root: Path, spec_path: str | None) -> str:
     /home/bob/git). Only if it is outside $HOME do we reuse the absolute path."""
     if spec_path:
         return spec_path
-    home = Path.home()
+    try:
+        home = Path.home()
+    except (RuntimeError, KeyError):
+        raise RuntimeError(t("config_err_home")) from None
     try:
         relative = str(local_root.relative_to(home))
         return "~" if relative == "." else "~/" + relative
@@ -6782,8 +7009,11 @@ def fetch_remote_status(
                 stdin=fh,
                 timeout=process_timeout,
             )
+    except subprocess.TimeoutExpired as e:
+        seconds = int(e.timeout if e.timeout is not None else process_timeout)
+        raise ssh_error(t("diff_ssh_timeout", s=seconds))
     except (OSError, subprocess.SubprocessError) as e:
-        raise ssh_error(str(e)[:100])
+        raise ssh_error(_format_runtime_error(e)[:100])
     # `--json` behält den normalen CLI-Exit-Code bei: 1 bedeutet, dass mindestens
     # ein Repo Aufmerksamkeit braucht. Das JSON ist trotzdem vollständig und muss
     # für den Rechnervergleich ausgewertet werden. Ein abgebrochener Scan schreibt
@@ -7193,17 +7423,23 @@ def print_comparison(
     return 1 if findings else 0
 
 
+class _SnapshotValidationError(ValueError):
+    """Bereits lokalisierter Validierungsfehler aus dem Snapshot-Parser."""
+
+
 def parse_snapshot_json(text: str):
     def unique_keys(pairs):
         result = {}
         for key, value in pairs:
             if key in result:
-                raise ValueError(t("snapshot_duplicate_key", name=terminal_text(key)))
+                raise _SnapshotValidationError(
+                    t("snapshot_duplicate_key", name=terminal_text(key))
+                )
             result[key] = value
         return result
 
     def nonfinite(value):
-        raise ValueError(t("snapshot_nonfinite", value=value))
+        raise _SnapshotValidationError(t("snapshot_nonfinite", value=value))
 
     def finite_float(value):
         number = float(value)
@@ -7216,7 +7452,15 @@ def parse_snapshot_json(text: str):
             text, object_pairs_hook=unique_keys, parse_constant=nonfinite, parse_float=finite_float
         )
     except RecursionError:
-        raise ValueError(t("snapshot_depth")) from None
+        raise _SnapshotValidationError(t("snapshot_depth")) from None
+    except _SnapshotValidationError:
+        raise
+    except json.JSONDecodeError as exc:
+        raise _SnapshotValidationError(
+            t("config_err_json", line=exc.lineno, col=exc.colno)
+        ) from None
+    except ValueError:
+        raise _SnapshotValidationError(t("config_err_value")) from None
     # Die Decoder verschiedener Python-Versionen haben unterschiedliche Grenzen.
     # Iteratoren begrenzen den Zusatzspeicher auch bei sehr breiten JSON-Listen.
     stack = [iter((payload,))]
@@ -7228,7 +7472,7 @@ def parse_snapshot_json(text: str):
             continue
         if isinstance(value, (dict, list)):
             if len(stack) > MAX_SNAPSHOT_DEPTH:
-                raise ValueError(t("snapshot_depth"))
+                raise _SnapshotValidationError(t("snapshot_depth"))
             stack.append(iter(value.values() if isinstance(value, dict) else value))
     return payload
 
@@ -7247,8 +7491,19 @@ def load_snapshot(path: Path) -> dict:
 
 def run_offline_comparison(paths: list[str], *, as_json: bool, query: str, view: str) -> int:
     try:
-        files = [Path(path).expanduser() for path in paths]
-        here, there = (load_snapshot(path) for path in files)
+        files: list[Path] = []
+        loaded: list[dict] = []
+        for raw_path in paths:
+            try:
+                resolved = Path(raw_path).expanduser()
+                payload = load_snapshot(resolved)
+            except (OSError, UnicodeError, RuntimeError, ValueError) as exc:
+                raise ValueError(
+                    f"{terminal_text(raw_path)}: {_format_runtime_error(exc)}"
+                ) from None
+            files.append(resolved)
+            loaded.append(payload)
+        here, there = loaded[0], loaded[1]
         for payload in (here, there):
             if payload.get("view", {}).get("id", "all") != "all":
                 raise ValueError(t("snapshot_filtered_view"))
@@ -7272,8 +7527,8 @@ def run_offline_comparison(paths: list[str], *, as_json: bool, query: str, view:
             sources=sources,
             offline=True,
         )
-    except (OSError, UnicodeError, ValueError) as exc:
-        print(t("snapshot_error", e=terminal_text(exc)), file=sys.stderr)
+    except (OSError, UnicodeError, RuntimeError, ValueError) as exc:
+        print(t("snapshot_error", e=terminal_text(_format_runtime_error(exc))), file=sys.stderr)
         return 2
 
 
@@ -7840,13 +8095,13 @@ while True:
             while len(data) < size:
                 part = self.control.recv(size - len(data))
                 if not part:
-                    raise OSError("diagnostic reader closed")
+                    raise OSError(t("err_diag_reader_closed"))
                 data += part
             return data
 
         length = struct.unpack("!I", receive(4))[0]
         if length > 4096:
-            raise OSError("invalid diagnostic length")
+            raise OSError(t("err_diag_invalid_length"))
         return receive(length).decode(errors="replace")
 
     def close(self):
@@ -7893,6 +8148,7 @@ class TUI:
         query: str = "",
         config_path: Path | None = None,
         status_view: str = "all",
+        demo_mode: bool = False,
     ):
         self.scr = stdscr
         self.root = root
@@ -7905,6 +8161,7 @@ class TUI:
         # ohne: Seine Config ist eine Wegwerfkopie der Defaults, und ein
         # Screenshot-Lauf darf die echte Einstellungsdatei nie anfassen.
         self.config_path = config_path
+        self.demo_mode = demo_mode
         # `all_statuses` ist der vollständige Scan, `statuses` die davon
         # sichtbare Auswahl. Alles Zeichnende und die Auswahl arbeiten weiter
         # auf `statuses` — ohne aktiven Filter sind beide Listen inhaltsgleich.
@@ -7920,6 +8177,7 @@ class TUI:
         self.message = ""  # Feedback-Zeile über dem Footer
         self.has_inventory = False
         self.scan_error = ""  # Bleibt bis zur nächsten vollständigen Suche sichtbar.
+        self.scan_error_obj: RepositoryScanError | None = None
         # "detail" = eine Zeile je Repo mit allem; "compact" = mehrspaltige
         # Kurzfassung. Der Startmodus richtet sich nach der Repo-Zahl (s. reload).
         self.view_mode = "detail"
@@ -7959,10 +8217,12 @@ class TUI:
         try:
             self.all_statuses = collect_all(self.root, self.cfg, fetch, progress)
         except RepositoryScanError as error:
+            self.scan_error_obj = error
             self.scan_error = error.message(self.root)
             return
         self.has_inventory = True
         self.scan_error = ""
+        self.scan_error_obj = None
         # Ein gesetzter Filter überlebt das Neueinlesen: Wer mit R nachfetcht,
         # will denselben Ausschnitt aktualisiert sehen, nicht wieder alles.
         self.apply_filter(keep_selection=True)
@@ -8006,6 +8266,7 @@ class TUI:
             elif kind == "failed":
                 self.scan = None
                 if isinstance(payload, RepositoryScanError):
+                    self.scan_error_obj = payload
                     self.scan_error = payload.message(self.root)
                     self.message = ""
                 else:
@@ -8025,6 +8286,7 @@ class TUI:
         """
         if new.path in self.locally_refreshed:
             return
+        relocalize_repo_status(new, self.cfg["fetch_timeout"])
         for bucket in (self.all_statuses, self.statuses):
             for i, entry in enumerate(bucket):
                 if entry.path == new.path:
@@ -8042,7 +8304,9 @@ class TUI:
         # die Liste wieder als offene Aenderung zeigt.
         keep = {st.path: st for st in self.all_statuses if st.path in self.locally_refreshed}
         previous = {st.path: st for st in self.all_statuses}
+        timeout = self.cfg["fetch_timeout"]
         for st in results:
+            relocalize_repo_status(st, timeout)
             if st.path in previous:
                 carry_fetch_times(previous[st.path], st)
         merged = [keep.get(st.path, st) for st in results]
@@ -8051,6 +8315,7 @@ class TUI:
         self.scan = None
         self.has_inventory = True
         self.scan_error = ""
+        self.scan_error_obj = None
         self.message = t("scan_done", n=len(self.all_statuses))
 
     def apply_filter(self, keep_selection: bool = False) -> None:
@@ -8706,7 +8971,11 @@ class TUI:
     ) -> int:
         self.scr.erase()
         h, w = self.scr.getmaxyx()
-        where = str(self.config_path) if self.config_path else t("set_not_saved")
+        where = (
+            str(self.config_path)
+            if self.config_path
+            else t("set_demo_not_saved" if self.demo_mode else "set_not_saved")
+        )
         safe_addstr(self.scr, 0, 0, (" " + t("set_title", p=where)).ljust(w - 1), curses.A_BOLD)
         # Beschriftung UND Wert bekommen je eine feste Spaltenbreite. Ohne das
         # beginnt jeder Hinweis woanders, und die Werte lassen sich nicht mehr
@@ -8797,7 +9066,11 @@ class TUI:
         selectable = [i for i, row in enumerate(rows) if row[0] in {"edit", "info"}]
         selected = selectable[0]
         offset = 0
-        message = "" if self.config_path else t("set_not_saved_hint")
+        message = (
+            ""
+            if self.config_path
+            else t("set_demo_not_saved_hint" if self.demo_mode else "set_not_saved_hint")
+        )
         while True:
             offset = self._draw_settings_page(rows, selected, message, offset)
             ch = self.scr.getch()
@@ -8842,16 +9115,22 @@ class TUI:
         self.cfg[setting.key] = value
         if setting.key == "lang":
             # Sofort umschalten: Eine Sprachwahl, die erst beim nächsten Start
-            # wirkt, sieht wie ein Fehler aus.
+            # wirkt, sieht wie ein Fehler aus. Bereits formatierte Fehlertexte
+            # werden für die neue Sprache neu aufgebaut.
             set_ui_lang(resolve_lang(self.cfg))
+            if self.scan_error_obj is not None:
+                self.scan_error = self.scan_error_obj.message(self.root)
+            fallback_timeout = self.cfg["fetch_timeout"]
+            for status in self.all_statuses:
+                relocalize_repo_status(status, fallback_timeout)
         if not self.config_path:
-            return t("set_not_saved_hint")
+            return t("set_demo_not_saved_hint" if self.demo_mode else "set_not_saved_hint")
         try:
             save_config(self.cfg, self.config_path)
         except OSError as exc:
             # Der Wert gilt für diese Sitzung trotzdem — das aber sagen, sonst
             # hält man ihn für dauerhaft gespeichert.
-            return t("set_save_failed", e=str(exc)[:120])
+            return t("set_save_failed", e=_format_runtime_error(exc)[:120])
         if setting.key == "skip_dirs":
             return t("set_saved_rescan")
         return t("set_saved")
@@ -8916,7 +9195,11 @@ class TUI:
                     )
                 )
             except OSError as exc:
-                self.message = t("app_open_failed", name=name, e=terminal_text(str(exc))[:120])
+                self.message = t(
+                    "app_open_failed",
+                    name=name,
+                    e=terminal_text(_format_runtime_error(exc))[:120],
+                )
             finally:
                 if diagnostics is not None:
                     diagnostics.close()
@@ -8939,7 +9222,11 @@ class TUI:
             self.message = t("app_open_timeout", name=name, s=timeout)
             return
         except OSError as exc:
-            self.message = t("app_open_failed", name=name, e=terminal_text(exc)[:120])
+            self.message = t(
+                "app_open_failed",
+                name=name,
+                e=terminal_text(_format_runtime_error(exc))[:120],
+            )
             return
         if r.returncode == 0:
             self.message = t("app_opened", name=name, rel=display_git_path(st.rel))
@@ -8953,7 +9240,7 @@ class TUI:
             try:
                 error = diagnostics.read_tail()
             except OSError as exc:
-                error = t("app_diagnostics_failed", e=str(exc))
+                error = t("app_diagnostics_failed", e=_format_runtime_error(exc))
         finally:
             with contextlib.suppress(OSError):
                 diagnostics.close()
@@ -8996,8 +9283,8 @@ class TUI:
         try:
             entries = read_stashes(st.path, timeout)
             self.browse_stashes(st, entries)
-        except (GitReadError, OSError) as exc:
-            self.message = t("stash_preview_failed", e=terminal_text(exc))
+        except (GitReadError, OSError, subprocess.TimeoutExpired) as exc:
+            self.message = t("stash_preview_failed", e=terminal_text(_format_runtime_error(exc)))
 
     def browse_stashes(self, st: RepoStatus, entries: list[StashEntry]):
         files: dict[str, list[StashFile]] = {}
@@ -9219,8 +9506,8 @@ class TUI:
                 if error
                 else t("stash_done", action=label, n=count)
             )
-        except (GitReadError, OSError) as exc:
-            return t("stash_preview_failed", e=terminal_text(exc))
+        except (GitReadError, OSError, subprocess.TimeoutExpired) as exc:
+            return t("stash_preview_failed", e=terminal_text(_format_runtime_error(exc)))
         finally:
             self.refresh_one(st)
 
@@ -9955,8 +10242,8 @@ class TUI:
                     ok, text = file_diff(
                         st.path, entry.code, entry.path, self.cfg["git_timeout"], mode
                     )
-                except (GitReadError, OSError) as exc:
-                    ok, text = False, str(exc)
+                except (GitReadError, OSError, subprocess.TimeoutExpired) as exc:
+                    ok, text = False, _format_runtime_error(exc)
                 if not ok:
                     self.message = t(
                         "diff_failed", p=display_git_path(entry.path), e=terminal_text(text)
@@ -10096,7 +10383,7 @@ class TUI:
         try:
             facts = remote_removal_facts(st.path, name, self.cfg)
         except (GitReadError, OSError) as exc:
-            self.message = t("info_remote_error", e=terminal_text(exc))
+            self.message = t("info_remote_error", e=terminal_text(_format_runtime_error(exc)))
             return False
         if facts is None:
             self.message = t("info_no_remotes")
@@ -10474,7 +10761,7 @@ class TUI:
             if (approved_ui_head is not _SIGNATURE_UNSET and head_before != approved_ui_head) or (
                 approved_ui_ref is not _SIGNATURE_UNSET and approved_ref != approved_ui_ref
             ):
-                self.message = t("commit_failed", e="HEAD changed after UI approval")
+                self.message = t("commit_failed", e=t("err_commit_head_changed_ui"))
                 self.refresh_one(st)
                 return True
             if repository_operation_in_progress(st.path, t_):
@@ -10501,7 +10788,7 @@ class TUI:
             self.refresh_one(st)
             return True
         except (CommitSafetyError, GitReadError, OSError) as e:
-            self.message = t("commit_failed", e=str(e)[:120])
+            self.message = t("commit_failed", e=_format_runtime_error(e)[:120])
             self.refresh_one(st)
             return True
         except CommitTimeoutError as exc:
@@ -11090,104 +11377,296 @@ def build_demo_sandbox(base: Path) -> Path:
 # ---------------------------------------------------------------------------
 
 
+_ANSI_USAGE_RE = re.compile(r"^((?:\x1b\[[0-9;]*m)*)usage: ")
+
+_DE_ARGPARSE_PATTERNS: tuple[tuple[re.Pattern[str], Any], ...] = (
+    (
+        re.compile(
+            r"^unrecognized arguments:(?: (.*?))?(?:, maybe you meant ([^\n]+?)\?)?$",
+            re.DOTALL,
+        ),
+        lambda m: (
+            f"unbekannte Argumente: {m.group(1) or ''}, vielleicht war {m.group(2)} gemeint?"
+            if m.group(2)
+            else f"unbekannte Argumente: {m.group(1) or ''}"
+        ),
+    ),
+    (
+        re.compile(
+            r"^argument ([^:]+): invalid choice: (.*?)"
+            r"(?:, maybe you meant ([^\n]+?)\?)? \(choose from (.+)\)$",
+            re.DOTALL,
+        ),
+        lambda m: (
+            f"Argument {m.group(1)}: ungültige Auswahl: {m.group(2)}, "
+            f"vielleicht war {m.group(3)} gemeint? (erlaubt: {m.group(4)})"
+            if m.group(3)
+            else f"Argument {m.group(1)}: ungültige Auswahl: {m.group(2)} (erlaubt: {m.group(4)})"
+        ),
+    ),
+    (
+        re.compile(r"^argument ([^:]+): expected one argument$"),
+        lambda m: f"Argument {m.group(1)}: ein Argument erwartet",
+    ),
+    (
+        re.compile(r"^argument ([^:]+): expected (\d+) arguments$"),
+        lambda m: f"Argument {m.group(1)}: {m.group(2)} Argumente erwartet",
+    ),
+    (
+        re.compile(r"^argument ([^:]+): expected at least one argument$"),
+        lambda m: f"Argument {m.group(1)}: mindestens ein Argument erwartet",
+    ),
+    (
+        re.compile(r"^argument ([^:]+): ignored explicit argument (.*)$", re.DOTALL),
+        lambda m: f"Argument {m.group(1)}: explizites Argument ignoriert: {m.group(2)}",
+    ),
+    (
+        re.compile(r"^argument ([^:]+): not allowed with argument (.+)$", re.DOTALL),
+        lambda m: f"Argument {m.group(1)}: nicht zusammen mit Argument {m.group(2)} erlaubt",
+    ),
+    (
+        re.compile(r"^the following arguments are required: (.+)$", re.DOTALL),
+        lambda m: f"folgende Argumente sind erforderlich: {m.group(1)}",
+    ),
+    (
+        re.compile(r"^ambiguous option: (.*?) could match (.+)$", re.DOTALL),
+        lambda m: f"mehrdeutige Option: {m.group(1)} passt zu {m.group(2)}",
+    ),
+)
+
+
+def _localize_argparse_error(message: str) -> str:
+    """Übersetzt Standard-Fehlermeldungen aus Pythons argparse ins Deutsche."""
+    if UI_LANG != "de":
+        return message
+    for pattern, replacer in _DE_ARGPARSE_PATTERNS:
+        match = pattern.match(message)
+        if match is not None:
+            return replacer(match)
+    return message
+
+
+class LocalizedArgumentParser(argparse.ArgumentParser):
+    """ArgumentParser mit zweisprachiger Hilfe- und Fehler-Einleitung."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs["add_help"] = False
+        super().__init__(*args, **kwargs)
+        self._positionals.title = t("cli_section_positional")
+        self._optionals.title = t("cli_section_options")
+        self.add_argument("-h", "--help", action="help", help=t("cli_help_help"))
+
+    def format_usage(self) -> str:
+        return _ANSI_USAGE_RE.sub(
+            lambda m: m.group(1) + t("cli_usage_prefix"), super().format_usage()
+        )
+
+    def format_help(self) -> str:
+        return _ANSI_USAGE_RE.sub(
+            lambda m: m.group(1) + t("cli_usage_prefix"), super().format_help()
+        )
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        rendered = terminal_text(_localize_argparse_error(message))
+        self.exit(2, f"{self.prog}: {t('cli_error_prefix')}: {rendered}\n")
+
+
+_CLI_VALUE_ARITY = {
+    "--file-diff": 1,
+    "--diff-mode": 1,
+    "--compare": 2,
+    "--color": 1,
+    "--fetch-remote": 1,
+    "--diff": 1,
+    "--filter": 1,
+    "--view": 1,
+    "--cd-file": 1,
+}
+
+_CLI_KNOWN_FLAGS = (
+    "--help",
+    "--list",
+    "--json",
+    "--file-diff",
+    "--stashes",
+    "--diff-mode",
+    "--compare",
+    "--color",
+    "--fetch",
+    "--fetch-remote",
+    "--diff",
+    "--filter",
+    "--view",
+    "--lang",
+    "--demo",
+    "--cd-file",
+    "--version",
+)
+
+_CLI_NO_CONFIG_FLAGS = frozenset({"--demo", "--compare", "--file-diff"})
+
+
+def _resolve_long_flag(token: str, known_flags: tuple[str, ...]) -> str | None:
+    if token in known_flags:
+        return token
+    if not token.startswith("--") or len(token) < 3:
+        return None
+    matches = [flag for flag in known_flags if flag.startswith(token)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def preparse_cli_flags(
+    argv: list[str] | None,
+    *,
+    value_arity: dict[str, int] | None = None,
+    known_flags: tuple[str, ...] | None = None,
+) -> tuple[str | None, bool]:
+    """Liest `--lang` und configfreie Modi fehlertolerant vor dem Bau des Hilfetexts."""
+    tokens = sys.argv[1:] if argv is None else list(argv)
+    arities = _CLI_VALUE_ARITY if value_arity is None else value_arity
+    flags = _CLI_KNOWN_FLAGS if known_flags is None else known_flags
+    lang: str | None = None
+    skip_config = False
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "--":
+            break
+        if token.startswith("--") and "=" in token:
+            opt_part, value = token.split("=", 1)
+            resolved = _resolve_long_flag(opt_part, flags)
+            if resolved == "--lang" and value in ("en", "de"):
+                lang = value
+            elif resolved in _CLI_NO_CONFIG_FLAGS:
+                skip_config = True
+            index += 1
+            continue
+        resolved = _resolve_long_flag(token, flags)
+        if resolved == "--lang":
+            if index + 1 < len(tokens) and tokens[index + 1] in ("en", "de"):
+                lang = tokens[index + 1]
+                index += 2
+            else:
+                index += 1
+            continue
+        if resolved in _CLI_NO_CONFIG_FLAGS:
+            skip_config = True
+        arity = arities.get(resolved or token)
+        if arity is not None:
+            index += 1
+            for _ in range(arity):
+                if index >= len(tokens) or tokens[index] == "--":
+                    break
+                next_flag = tokens[index].split("=", 1)[0]
+                if _resolve_long_flag(next_flag, flags) is not None:
+                    break
+                index += 1
+            continue
+        index += 1
+    return lang, skip_config
+
+
+def peek_config_lang() -> str | None:
+    """Liest ein gültiges `lang` aus einer bestehenden Config ohne Seiteneffekte."""
+    if CONFIG_PATH is None:
+        return None
+    try:
+        if not CONFIG_PATH.exists():
+            return None
+        parsed = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeError, OSError, ValueError, RecursionError):
+        return None
+    if isinstance(parsed, dict) and isinstance(parsed.get("lang"), str):
+        value = parsed["lang"].lower()
+        if value in ("en", "de"):
+            return value
+    return None
+
+
 def cli_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(
-        description="Fast TUI overview of every Git repo below the current directory."
-    )
+    ap = LocalizedArgumentParser(description=t("cli_description"))
     ap.add_argument(
         "root",
         nargs="?",
         default=".",
-        help="start directory for the repo scan (default: current dir)",
+        help=t("cli_root_help"),
     )
-    ap.add_argument("--list", action="store_true", help="non-interactive text list")
-    ap.add_argument(
-        "--json", action="store_true", help="non-interactive JSON output (machine-readable)"
-    )
+    ap.add_argument("--list", action="store_true", help=t("cli_list_help"))
+    ap.add_argument("--json", action="store_true", help=t("cli_json_help"))
     read_mode = ap.add_mutually_exclusive_group()
     read_mode.add_argument(
         "--file-diff",
-        metavar="PATH",
-        help="read one relative file diff; root must be its repository root",
+        metavar=t("cli_file_diff_meta"),
+        help=t("cli_file_diff_help"),
     )
     read_mode.add_argument(
         "--stashes",
         action="store_true",
-        help="read all stashes grouped by file; optionally with --json",
+        help=t("cli_stashes_help"),
     )
     ap.add_argument(
         "--diff-mode",
         choices=DIFF_MODES,
-        help="with --file-diff: combined (default), staged or unstaged",
+        help=t("cli_diff_mode_help"),
     )
     read_mode.add_argument(
         "--compare",
         nargs=2,
-        metavar=("HERE_JSON", "THERE_JSON"),
-        help="compare two saved --json snapshots without scanning, SSH or fetch",
+        metavar=(t("cli_compare_meta_here"), t("cli_compare_meta_there")),
+        help=t("cli_compare_help"),
     )
     ap.add_argument(
         "--color",
         choices=("auto", "always", "never"),
         default="auto",
-        help="colors for --list: auto uses a terminal unless NO_COLOR is set",
+        help=t("cli_color_help"),
     )
-    ap.add_argument(
-        "--fetch",
-        action="store_true",
-        help="`git fetch` each repo before output (with --list/--json)",
-    )
+    ap.add_argument("--fetch", action="store_true", help=t("cli_fetch_help"))
     ap.add_argument(
         "--fetch-remote",
         metavar="NAME",
-        help="with --list/--json, fetch only this remote in each scanned repo; "
-        "implies --fetch. Pass a repo as root to refresh one repo.",
+        help=t("cli_fetch_remote_help"),
     )
     ap.add_argument(
         "--diff",
-        metavar="HOST[:PATH]",
-        help="compare this machine's repos with HOST over ssh and print "
-        "only the differences. Branches, index, and working trees stay "
-        "untouched; config.json may be created and --fetch updates safe "
-        "remote-tracking refs. Needs `ssh HOST` to work; "
-        "gitmaster_flash need NOT be installed there. PATH overrides "
-        "the directory scanned on the other side.",
+        metavar=t("cli_diff_meta"),
+        help=t("cli_diff_help"),
     )
     ap.add_argument(
         "--filter",
         metavar="TEXT",
         default="",
-        help="only show repos whose path contains ALL whitespace-separated "
-        "terms (case-insensitive, any order). Applies to --list, "
-        "--json and --diff (there on both machines alike), and "
-        "preselects the filter in the TUI, where / changes it.",
+        help=t("cli_filter_help"),
     )
     ap.add_argument(
         "--view",
         choices=STATUS_VIEWS,
         default="all",
-        help="work view in addition to the path filter; comparisons keep "
-        "a repo on both sides when either side matches",
+        help=t("cli_view_help"),
     )
     ap.add_argument(
         "--lang",
         choices=["en", "de"],
-        help="UI language (overrides config; default: auto from $LANG)",
+        help=t("cli_lang_help"),
     )
-    ap.add_argument(
-        "--demo", action="store_true", help="build a throwaway sandbox of fake repos and run on it"
-    )
+    ap.add_argument("--demo", action="store_true", help=t("cli_demo_help"))
     ap.add_argument(
         "--cd-file",
-        metavar="FILE",
-        help="(internal, for the gmf wrapper) write the ⏎ target path here",
+        metavar=t("cli_cd_file_meta"),
+        help=t("cli_cd_file_help"),
     )
-    ap.add_argument("--version", action="version", version=__version__)
+    ap.add_argument(
+        "--version",
+        action="version",
+        version=__version__,
+        help=t("cli_version_help"),
+    )
     return ap
 
 
 def validate_cli(ap: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    scan = args.diff or args.demo or args.fetch or args.fetch_remote is not None
+    scan = args.diff is not None or args.demo or args.fetch or args.fetch_remote is not None
     list_output = args.list or args.color != "auto"
     status_filter = args.filter or args.view != "all"
     # Der Wrapper setzt --cd-file bei jedem Aufruf. Nur der TUI-Weg nutzt es.
@@ -11200,7 +11679,7 @@ def validate_cli(ap: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     if args.compare and scan:
         ap.error(t("cli_compare_options"))
     if args.fetch_remote is not None:
-        if args.diff or (sys.stdout.isatty() and not (args.list or args.json)):
+        if args.diff is not None or (sys.stdout.isatty() and not (args.list or args.json)):
             ap.error(t("cli_fetch_remote_output"))
         if not args.fetch_remote or args.fetch_remote.startswith("-"):
             ap.error(t("cli_fetch_remote_name"))
@@ -11208,13 +11687,24 @@ def validate_cli(ap: argparse.ArgumentParser, args: argparse.Namespace) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = cli_parser()
-    args = ap.parse_args(argv)
+    cli_lang, skip_config = preparse_cli_flags(argv)
     global UI_LANG
-    UI_LANG = resolve_lang(DEFAULT_CONFIG, args.lang)
-    validate_cli(ap, args)
+    previous_lang = UI_LANG
+    base_cfg = (
+        DEFAULT_CONFIG if (cli_lang is not None or skip_config) else {"lang": peek_config_lang()}
+    )
+    UI_LANG = resolve_lang(base_cfg, cli_lang)
+    try:
+        ap = cli_parser()
+        args = ap.parse_args(argv)
+        UI_LANG = resolve_lang(base_cfg, args.lang)
+        validate_cli(ap, args)
+    except SystemExit:
+        UI_LANG = previous_lang
+        raise
     if args.stashes:
         cfg = load_config(create=False)
+        UI_LANG = resolve_lang(cfg, args.lang)
         return print_stashes(Path(args.root), as_json=args.json, timeout=cfg["git_timeout"])
     if args.file_diff is not None:
         return print_file_diff(
@@ -11262,17 +11752,17 @@ def main(argv: list[str] | None = None) -> int:
             mode = 0
         except (OSError, RuntimeError) as error:
             print(str(RepositoryScanError(root, error)), file=sys.stderr)
-            return 2 if args.diff else 1
+            return 2 if args.diff is not None else 1
         if not stat.S_ISDIR(mode):
             print(t("not_a_dir", p=display_git_path(root)), file=sys.stderr)
-            return 2 if args.diff else 1
+            return 2 if args.diff is not None else 1
 
     # Einmal kanonisieren, dann überall derselbe Text: Eine Eingabe aus lauter
     # Leerzeichen ist kein Filter, und jeder Weg — TUI, --list, --json, --diff —
     # muss dasselbe darüber denken.
     query = canonical_filter_query(args.filter)
 
-    if args.diff:
+    if args.diff is not None:
         return run_diff(
             args.diff, root, cfg, fetch=args.fetch, as_json=args.json, query=query, view=args.view
         )
@@ -11323,6 +11813,7 @@ def main(argv: list[str] | None = None) -> int:
             query,
             None if args.demo else CONFIG_PATH,
             status_view=args.view,
+            demo_mode=args.demo,
         )
         interface.run()
         return interface.cd_target

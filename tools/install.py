@@ -379,17 +379,27 @@ def activation_command(shell: str, wrapper: Path) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    language = argparse.ArgumentParser(add_help=False)
-    language.add_argument("--lang", choices=("en", "de"))
-    known, _ = language.parse_known_args(argv)
-    g.set_ui_lang(g.resolve_lang(g.DEFAULT_CONFIG, known.lang))
-    parser = argparse.ArgumentParser(description=g.t("install_description"), parents=[language])
-    parser.add_argument("--linux-only", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument(
-        "--shell", choices=("auto", "bash", "fish", "zsh"), help=g.t("linux_shell_help")
+    cli_lang, _ = g.preparse_cli_flags(
+        argv,
+        value_arity={"--shell": 1},
+        known_flags=("--lang", "--shell", "--check", "--linux-only", "--help"),
     )
-    parser.add_argument("--check", action="store_true", help=g.t("linux_check_help"))
-    args = parser.parse_args(argv)
+    previous_lang = g.UI_LANG
+    base_cfg = {"lang": g.peek_config_lang()} if cli_lang is None else g.DEFAULT_CONFIG
+    g.set_ui_lang(g.resolve_lang(base_cfg, cli_lang))
+    try:
+        parser = g.LocalizedArgumentParser(description=g.t("install_description"))
+        parser.add_argument("--lang", choices=("en", "de"), help=g.t("cli_lang_help"))
+        parser.add_argument("--linux-only", action="store_true", help=argparse.SUPPRESS)
+        parser.add_argument(
+            "--shell", choices=("auto", "bash", "fish", "zsh"), help=g.t("linux_shell_help")
+        )
+        parser.add_argument("--check", action="store_true", help=g.t("linux_check_help"))
+        args = parser.parse_args(argv)
+    except SystemExit:
+        g.set_ui_lang(previous_lang)
+        raise
+    g.set_ui_lang(g.resolve_lang(base_cfg, args.lang))
     shell = args.shell or ("zsh" if sys.platform == "darwin" else "auto")
     if shell == "auto":
         shell = Path(os.environ.get("SHELL", "")).name
@@ -414,7 +424,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.check:
             print(g.t("install_check_ok", shell=shell))
             return 0
-        home = Path.home()
+        try:
+            home = Path.home()
+        except (RuntimeError, KeyError):
+            raise RuntimeError("Could not determine home directory.") from None
         config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
         zdotdir = Path(os.environ.get("ZDOTDIR") or home)
         wrapper, existing = install(ROOT, home, shell, config, zdotdir)
@@ -422,8 +435,8 @@ def main(argv: list[str] | None = None) -> int:
         print(g.t(status, shell=shell, p=g.display_git_path(wrapper)))
         print(g.t("linux_activate", command=activation_command(shell, wrapper)))
         return 0
-    except (OSError, ValueError, ImportError, subprocess.SubprocessError) as exc:
-        print(g.t("linux_failed", e=g.terminal_text(exc)), file=sys.stderr)
+    except (OSError, ValueError, RuntimeError, ImportError, subprocess.SubprocessError) as exc:
+        print(g.t("linux_failed", e=g.terminal_text(g._format_runtime_error(exc))), file=sys.stderr)
         if isinstance(exc, DependencyError) and sys.platform == "linux":
             print(
                 f"CachyOS: sudo pacman -S --needed python git {shell}\n"

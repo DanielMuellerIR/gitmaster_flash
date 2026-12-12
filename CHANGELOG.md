@@ -1,7 +1,18 @@
 # Changelog
 
+[English](CHANGELOG.md) · [Deutsch](CHANGELOG.de.md)
+
 This file records selected changes by version. For the full history, see the
 Git log.
+
+## [0.34.6]
+
+- Command-line help (`--help`) and installer help now follow the active UI
+  language (`--lang`, `config.json`, or `$LC_ALL` / `$LANG`).
+- Configuration warnings on `stderr` are localized in English and German
+  without mixing languages.
+- Fixed remaining ASCII umlauts in German comparison messages and added a
+  German changelog (`CHANGELOG.de.md`).
 
 ## [0.34.5]
 

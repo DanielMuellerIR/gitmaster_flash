@@ -112,7 +112,7 @@ Das [JSON-Format](docs/json-format.de.md) dokumentiert Snapshots und Befunde.
 - Die [Konfiguration](docs/configuration.de.md) führt alle Einstellungen auf und erklärt die Auswahl von Remotes und Apps.
 - Die [Laufzeitprüfungen](docs/runtime-support.de.md) nennen geprüfte Python- und Git-Kombinationen und zeigen, wie sich die Prüfungen wiederholen lassen.
 - [Architektur und Entwicklung](docs/architecture.de.md) beschreibt Tests, Demo-Bilder und Quellarchive.
-- Das [Änderungsprotokoll](CHANGELOG.md) führt die Änderungen der Releases auf.
+- Das [Änderungsprotokoll](CHANGELOG.de.md) führt die Änderungen der Releases auf.
 
 ## Name
 

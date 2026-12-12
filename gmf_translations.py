@@ -58,6 +58,10 @@ TR = {
         "de": "Kein Repo-Snapshot von {h}: {e}",
     },
     "diff_ssh_exit": {"en": "ssh exited with code {code}", "de": "ssh endete mit Code {code}"},
+    "diff_ssh_timeout": {
+        "en": "ssh timed out after {s}s",
+        "de": "SSH hat nach {s}s das Zeitlimit erreicht",
+    },
     "diff_ssh_no_output": {"en": "no output", "de": "keine Ausgabe"},
     "diff_ssh_bad_json": {"en": "unreadable JSON", "de": "unlesbares JSON"},
     "diff_ssh_bad_schema": {
@@ -153,11 +157,11 @@ TR = {
     },
     "diff_remote_missing": {
         "en": "DRIFT  {rel}: remote '{r}' only {m} (git never transfers remotes)",
-        "de": "DRIFT  {rel}: Remote '{r}' nur {m} (Git uebertraegt Remotes nie)",
+        "de": "DRIFT  {rel}: Remote '{r}' nur {m} (Git überträgt Remotes nie)",
     },
     "diff_remote_state": {
         "en": "DRIFT  {rel}: {r} is {aa} ahead/{ab} behind {a}, {ba}/{bb} {b}",
-        "de": "DRIFT  {rel}: {r} {a} {aa} voraus/{ab} zurueck, {b} {ba}/{bb}",
+        "de": "DRIFT  {rel}: {r} {a} {aa} voraus/{ab} zurück, {b} {ba}/{bb}",
     },
     "diff_publication_inspection_failed": {
         "en": "local  {rel}: GitHub content for {r} not inspected {m}: {e}",
@@ -165,7 +169,7 @@ TR = {
     },
     "diff_sync_even": {
         "en": "SYNC   {rel}: {r} {aa} ahead/{ab} behind on both machines",
-        "de": "SYNC   {rel}: {r} auf beiden Rechnern {aa} voraus/{ab} zurueck",
+        "de": "SYNC   {rel}: {r} auf beiden Rechnern {aa} voraus/{ab} zurück",
     },
     "diff_branch": {
         "en": "local  {rel}: [{ba}] {a}, [{bb}] {b}",
@@ -267,7 +271,7 @@ TR = {
     },
     "diff_dirty": {
         "en": "local  {rel}: {n} changed/new file(s) {m}",
-        "de": "lokal  {rel}: {n} geaenderte/neue Datei(en) {m}",
+        "de": "lokal  {rel}: {n} geänderte/neue Datei(en) {m}",
     },
     # Einmal je Lauf, nicht je Repo: sonst wiederholt ein einziger fehlgeschlagener
     # Fetch dieselbe Zeile fuer jedes Repo des Rechners.
@@ -714,10 +718,18 @@ TR = {
     },
     "set_value_none": {"en": "(none)", "de": "(keine)"},
     "set_not_saved": {
+        "en": "session only — nothing is saved",
+        "de": "nur für diese Sitzung — es wird nichts gespeichert",
+    },
+    "set_not_saved_hint": {
+        "en": "No config file: a change applies to this session only.",
+        "de": "Keine Konfigurationsdatei: Eine Änderung gilt nur für diese Sitzung.",
+    },
+    "set_demo_not_saved": {
         "en": "demo mode — nothing is saved",
         "de": "Demo-Modus — es wird nichts gespeichert",
     },
-    "set_not_saved_hint": {
+    "set_demo_not_saved_hint": {
         "en": "Demo mode: a change applies to this session only.",
         "de": "Demo-Modus: Eine Änderung gilt nur für diese Sitzung.",
     },
@@ -747,7 +759,10 @@ TR = {
         "de": "„{n}“ ist ein Ordnername, kein Pfad — ein „/“ kann nie zutreffen.",
     },
     "set_lang": {"en": "Language", "de": "Sprache"},
-    "set_lang_hint": {"en": "auto follows $LANG", "de": "auto folgt $LANG"},
+    "set_lang_hint": {
+        "en": "auto follows $LC_ALL / $LANG",
+        "de": "auto folgt $LC_ALL / $LANG",
+    },
     "set_compact_from": {"en": "Compact view from", "de": "Kompaktansicht ab"},
     "set_compact_from_hint": {
         "en": "above this count gmf starts compact; M switches anytime",
@@ -1521,5 +1536,543 @@ TR = {
     "demo_built": {
         "en": "Demo sandbox: {p}\n(fake repos; delete the folder when done)",
         "de": "Demo-Sandbox: {p}\n(Fake-Repos; Ordner danach löschen)",
+    },
+    # Konfigurationswarnungen (stderr)
+    "config_warn_default": {
+        "en": "Warning: {path}: {text} — using the default.",
+        "de": "Warnung: {path}: {text} — Standardwert wird verwendet.",
+    },
+    "config_warn_read": {
+        "en": "Warning: cannot read {path} ({err}) — using defaults.",
+        "de": "Warnung: {path} kann nicht gelesen werden ({err}) — Standardwerte werden verwendet.",
+    },
+    "config_warn_create": {
+        "en": "Warning: cannot create {path} ({err}) — using defaults.",
+        "de": (
+            "Warnung: {path} kann nicht angelegt werden ({err}) — Standardwerte werden verwendet."
+        ),
+    },
+    "config_warn_not_object": {
+        "en": "not a JSON object",
+        "de": "kein JSON-Objekt",
+    },
+    "config_warn_type_or_null": {
+        "en": "{typ} or null",
+        "de": "{typ} oder null",
+    },
+    "config_warn_wrong_type": {
+        "en": 'entry "{name}" has type {actual}, expected {wanted}',
+        "de": 'Eintrag "{name}" ist vom Typ {actual}, erwartet {wanted}',
+    },
+    "config_warn_entry": {
+        "en": 'entry "{name}": {err}',
+        "de": 'Eintrag "{name}": {err}',
+    },
+    "config_err_json": {
+        "en": "invalid JSON at line {line}, column {col}",
+        "de": "ungültiges JSON in Zeile {line}, Spalte {col}",
+    },
+    "config_err_utf8": {"en": "invalid UTF-8", "de": "ungültiges UTF-8"},
+    "config_err_depth": {"en": "JSON nested too deeply", "de": "JSON zu tief verschachtelt"},
+    "config_err_value": {"en": "invalid JSON value", "de": "ungültiger JSON-Wert"},
+    "config_err_perm": {"en": "permission denied", "de": "Zugriff verweigert"},
+    "config_err_not_found": {
+        "en": "file or folder not found",
+        "de": "Datei oder Ordner nicht gefunden",
+    },
+    "config_err_is_dir": {"en": "path is a directory", "de": "Pfad ist ein Ordner"},
+    "config_err_not_dir": {
+        "en": "parent path is not a directory",
+        "de": "übergeordneter Pfad ist kein Ordner",
+    },
+    "config_err_rofs": {"en": "read-only file system", "de": "schreibgeschütztes Dateisystem"},
+    "config_err_nospc": {"en": "no space left on device", "de": "kein freier Speicherplatz"},
+    "config_err_loop": {
+        "en": "too many levels of symbolic links",
+        "de": "zu viele symbolische Links",
+    },
+    "config_err_name_too_long": {"en": "file name too long", "de": "Dateiname zu lang"},
+    "config_err_home": {
+        "en": "cannot determine home directory",
+        "de": "Home-Verzeichnis nicht bestimmbar",
+    },
+    "config_err_os": {"en": "I/O error ({code})", "de": "Ein-/Ausgabefehler ({code})"},
+    "config_apps_invalid": {
+        "en": 'must map keys to objects with string "name"/"path" fields',
+        "de": 'muss Tasten auf Objekte mit Textfeldern „name“/„path“ abbilden',
+    },
+    # Vergleichsfelder & Remote-Zustände (Anzeige in diff_repo_field)
+    "diff_field_error": {"en": "error", "de": "Fehler"},
+    "diff_field_conflicts": {"en": "conflicts", "de": "Konflikte"},
+    "diff_field_stashes": {"en": "stashes", "de": "Stashes"},
+    "diff_field_remote_state": {"en": "remote_state", "de": "Remote-Stand"},
+    "diff_rstate_ok": {"en": "ok", "de": "OK"},
+    "diff_rstate_no_remote": {"en": "no-remote", "de": "kein Remote"},
+    "diff_rstate_no_branch": {"en": "no-branch", "de": "kein Branch"},
+    "diff_rstate_detached": {"en": "detached", "de": "detached"},
+    "diff_rstate_error": {"en": "error", "de": "Fehler"},
+    # Selbst erzeugte Git-/Commit-/Inventar-/Fetch-Fehlermeldungen
+    "err_unknown_short": {"en": "unknown", "de": "unbekannt"},
+    "err_diag_reader_closed": {
+        "en": "diagnostic reader closed",
+        "de": "Diagnose-Leser geschlossen",
+    },
+    "err_diag_invalid_length": {
+        "en": "invalid diagnostic length",
+        "de": "ungültige Diagnoselänge",
+    },
+    "err_git_cmd_failed": {
+        "en": "git {cmd} failed (exit {code})",
+        "de": "git {cmd} fehlgeschlagen (Exit {code})",
+    },
+    "err_remote_invalid_target": {
+        "en": "(invalid remote target)",
+        "de": "(ungültiges Remote-Ziel)",
+    },
+    "err_remote_helper_hidden": {
+        "en": "(remote helper hidden)",
+        "de": "(Remote-Helper ausgeblendet)",
+    },
+    "err_invalid_target_scheme": {
+        "en": "{scheme}://(invalid target)",
+        "de": "{scheme}://(ungültiges Ziel)",
+    },
+    "err_fetch_ambiguous_branch": {
+        "en": "ambiguous remote branch",
+        "de": "mehrdeutiger Remote-Branch",
+    },
+    "err_fetch_invalid_oid": {
+        "en": "invalid remote object ID",
+        "de": "ungültige Remote-Objekt-ID",
+    },
+    "err_fetch_unsafe_config": {
+        "en": "unsafe fetch configuration",
+        "de": "unsichere Fetch-Konfiguration",
+    },
+    "err_fetch_object_unavailable": {
+        "en": "fetched object is unavailable",
+        "de": "geholtes Objekt ist nicht verfügbar",
+    },
+    "err_commit_no_paths": {"en": "no approved paths", "de": "keine freigegebenen Pfade"},
+    "err_commit_conflicts": {"en": "merge conflicts exist", "de": "Merge-Konflikte vorhanden"},
+    "err_commit_operation": {
+        "en": "a merge or sequencer operation is active",
+        "de": "ein Merge- oder Sequencer-Vorgang läuft",
+    },
+    "err_commit_detached": {"en": "detached HEAD", "de": "detached HEAD"},
+    "err_commit_head_changed_ui": {
+        "en": "HEAD changed after UI approval",
+        "de": "HEAD hat sich nach der Freigabe geändert",
+    },
+    "err_commit_temp_index_differs": {
+        "en": "temporary index differs from approved paths",
+        "de": "temporärer Index weicht von freigegebenen Pfaden ab",
+    },
+    "err_commit_nothing_changed": {
+        "en": "the selected paths change nothing against HEAD",
+        "de": "die gewählten Pfade ändern nichts gegenüber HEAD",
+    },
+    "err_commit_conflicts_before": {
+        "en": "merge conflicts appeared before commit",
+        "de": "vor dem Commit sind Merge-Konflikte aufgetreten",
+    },
+    "err_commit_index_changed": {
+        "en": "Git index changed during approval",
+        "de": "Git-Index hat sich während der Freigabe geändert",
+    },
+    "err_commit_files_changed": {
+        "en": "approved files changed during commit preparation",
+        "de": "freigegebene Dateien haben sich vor dem Commit geändert",
+    },
+    "err_commit_operation_before": {
+        "en": "a merge or sequencer operation appeared before commit",
+        "de": "vor dem Commit wurde ein Merge- oder Sequencer-Vorgang gestartet",
+    },
+    "err_commit_head_changed_prep": {
+        "en": "HEAD changed during commit preparation",
+        "de": "HEAD hat sich während der Commit-Vorbereitung geändert",
+    },
+    "err_commit_branch_changed_prep": {
+        "en": "HEAD branch changed during commit preparation",
+        "de": "HEAD-Branch hat sich während der Commit-Vorbereitung geändert",
+    },
+    "err_commit_branch_unknown": {
+        "en": "cannot identify the committed branch safely; check git log",
+        "de": "der committete Branch lässt sich nicht sicher bestimmen; bitte git log prüfen",
+    },
+    "err_commit_other_branch_ambiguous": {
+        "en": "commit landed on another branch with ambiguous parents",
+        "de": "Commit landete auf einem anderen Branch mit mehrdeutigen Eltern",
+    },
+    "err_commit_other_branch_rolled_back": {
+        "en": "commit landed on another branch and was rolled back",
+        "de": "Commit landete auf einem anderen Branch und wurde zurückgerollt",
+    },
+    "err_commit_other_branch_rollback_failed": {
+        "en": "commit landed on another branch and could not be rolled back",
+        "de": "Commit landete auf einem anderen Branch und konnte nicht zurückgerollt werden",
+    },
+    "err_commit_ambiguous_parents": {
+        "en": "the commit has ambiguous parents and was not rolled back",
+        "de": "der Commit hat mehrdeutige Eltern und wurde nicht zurückgerollt",
+    },
+    "err_commit_unexpected_parents_rolled_back": {
+        "en": "the commit has unexpected parents and was rolled back",
+        "de": "der Commit hat unerwartete Eltern und wurde zurückgerollt",
+    },
+    "err_commit_unexpected_parents_rollback_failed": {
+        "en": "the commit has unexpected parents and could not be rolled back",
+        "de": "der Commit hat unerwartete Eltern und konnte nicht zurückgerollt werden",
+    },
+    "err_commit_hook_rolled_back": {
+        "en": "a hook changed the approved files; the commit was rolled back",
+        "de": "ein Hook hat die freigegebenen Dateien geändert; der Commit wurde zurückgerollt",
+    },
+    "err_commit_hook_rollback_failed": {
+        "en": "a hook changed the committed tree and rollback failed",
+        "de": "ein Hook hat den committeten Baum geändert und das Zurückrollen scheiterte",
+    },
+    "err_commit_head_changed_after": {
+        "en": "HEAD branch changed after commit; commit remains on the approved branch",
+        "de": (
+            "HEAD-Branch änderte sich nach dem Commit; Commit bleibt auf dem freigegebenen Branch"
+        ),
+    },
+    "err_commit_guard_changed": {
+        "en": "commit guard identity changed",
+        "de": "Identität der Commit-Sperre hat sich geändert",
+    },
+    "err_commit_lost_lock": {"en": "lost index lock", "de": "Index-Sperre verloren"},
+    "err_commit_index_before_adopt": {
+        "en": "Git index changed before real-index adoption",
+        "de": "Git-Index änderte sich vor der Übernahme in den echten Index",
+    },
+    "err_commit_head_before_adopt": {
+        "en": "HEAD changed before real-index adoption",
+        "de": "HEAD änderte sich vor der Übernahme in den echten Index",
+    },
+    "err_commit_head_during_adopt": {
+        "en": "HEAD changed during real-index adoption",
+        "de": "HEAD änderte sich während der Übernahme in den echten Index",
+    },
+    "err_commit_read_index": {
+        "en": "cannot read Git index: {err}",
+        "de": "Git-Index kann nicht gelesen werden: {err}",
+    },
+    "err_commit_changed_after_failure": {
+        "en": "repository changed although git commit reported failure",
+        "de": "Repository hat sich geändert, obwohl git commit einen Fehler meldete",
+    },
+    "err_commit_real_index_changed": {
+        "en": "Git changed the real index unexpectedly",
+        "de": "Git hat den echten Index unerwartet geändert",
+    },
+    "err_commit_cannot_lock": {
+        "en": "cannot lock {name}: {err}",
+        "de": "{name} kann nicht gesperrt werden: {err}",
+    },
+    "err_head_outside_refs_heads": {
+        "en": "HEAD points outside refs/heads",
+        "de": "HEAD zeigt außerhalb von refs/heads",
+    },
+    "err_rev_list_malformed_parents": {
+        "en": "git rev-list returned malformed parents",
+        "de": "git rev-list lieferte ungültige Eltern-Commits",
+    },
+    "err_commit_hook_other_branch": {
+        "en": "a hook commit exists on another branch; check git log",
+        "de": "ein Hook-Commit liegt auf einem anderen Branch; bitte git log prüfen",
+    },
+    "err_commit_head_interrupted": {
+        "en": "HEAD branch changed during interrupted commit; check git log",
+        "de": "HEAD-Branch änderte sich während des abgebrochenen Commits; bitte git log prüfen",
+    },
+    "err_commit_new_unexpected_parents": {
+        "en": "the new commit has unexpected parents; check git log",
+        "de": "der neue Commit hat unerwartete Eltern; bitte git log prüfen",
+    },
+    "err_git_invalid_path": {
+        "en": "Git returned an invalid path",
+        "de": "Git lieferte einen ungültigen Pfad",
+    },
+    "err_stash_invalid_list": {"en": "invalid stash list", "de": "ungültige Stash-Liste"},
+    "err_stash_invalid_id": {"en": "invalid stash identity", "de": "ungültige Stash-Identität"},
+    "err_stash_invalid_oid": {"en": "invalid stash object ID", "de": "ungültige Stash-Objekt-ID"},
+    "err_stash_invalid_parents": {"en": "invalid stash parents", "de": "ungültige Stash-Eltern"},
+    "err_stash_invalid_file_list": {
+        "en": "invalid stash file list",
+        "de": "ungültige Stash-Dateiliste",
+    },
+    "err_stash_invalid_file": {"en": "invalid stash file", "de": "ungültige Stash-Datei"},
+    "err_stash_invalid_file_id": {
+        "en": "invalid stash file identity",
+        "de": "ungültige Stash-Datei-Identität",
+    },
+    "err_remote_target_empty": {
+        "en": "remote target is empty or incomplete",
+        "de": "Remote-Ziel ist leer oder unvollständig",
+    },
+    "err_remote_config_malformed": {
+        "en": "git config returned malformed remote settings",
+        "de": "git config lieferte ungültige Remote-Einstellungen",
+    },
+    "err_remote_config_missing": {
+        "en": "remote configuration missing",
+        "de": "Remote-Konfiguration fehlt",
+    },
+    "err_rev_list_malformed": {
+        "en": "git rev-list returned malformed output",
+        "de": "git rev-list lieferte eine ungültige Ausgabe",
+    },
+    "err_branch_malformed": {
+        "en": "git branch returned malformed output",
+        "de": "git branch lieferte eine ungültige Ausgabe",
+    },
+    "err_diff_head_unknown": {
+        "en": "HEAD identity unknown during diff",
+        "de": "HEAD-Identität beim Diff unbekannt",
+    },
+    "err_diff_head_unborn_changed": {
+        "en": "HEAD changed during unborn staged diff",
+        "de": "HEAD änderte sich beim Diff vor dem ersten Commit",
+    },
+    "err_for_each_ref_incomplete": {
+        "en": "git for-each-ref returned an incomplete record",
+        "de": "git for-each-ref lieferte einen unvollständigen Eintrag",
+    },
+    "err_transfer_branch_changed": {
+        "en": "current branch changed during transfer preflight",
+        "de": "aktueller Branch änderte sich während der Übertragungsprüfung",
+    },
+    "err_commit_tree_mismatch": {
+        "en": "the new commit does not match the approved tree; check git log",
+        "de": "der neue Commit passt nicht zum freigegebenen Baum; bitte git log prüfen",
+    },
+    "err_topology_path": {
+        "en": "cannot resolve topology path {path}: {err}",
+        "de": "Topologie-Pfad {path} kann nicht aufgelöst werden: {err}",
+    },
+    "err_inv_for_each_ref_malformed": {
+        "en": "git for-each-ref returned malformed inventory",
+        "de": "git for-each-ref lieferte ein ungültiges Inventar",
+    },
+    "err_inv_for_each_ref_ambiguous": {
+        "en": "git for-each-ref returned ambiguous inventory",
+        "de": "git for-each-ref lieferte ein mehrdeutiges Inventar",
+    },
+    "err_inv_branches_changed": {
+        "en": "local branches changed during inventory",
+        "de": "lokale Branches haben sich während der Bestandsaufnahme geändert",
+    },
+    "err_inv_checked_out_changed": {
+        "en": "checked-out branch changed during inventory",
+        "de": "ausgecheckter Branch hat sich während der Bestandsaufnahme geändert",
+    },
+    "err_inv_shallow_malformed": {
+        "en": "git rev-parse returned malformed shallow state",
+        "de": "git rev-parse lieferte einen ungültigen Shallow-Status",
+    },
+    "err_inv_coverage_malformed": {
+        "en": "git rev-list returned malformed branch coverage",
+        "de": "git rev-list lieferte eine ungültige Branch-Abdeckung",
+    },
+    "err_inv_refs_changed": {
+        "en": "refs changed during branch inventory",
+        "de": "Refs haben sich während des Branch-Inventars geändert",
+    },
+    "err_inv_head_changed": {
+        "en": "HEAD changed during branch inventory",
+        "de": "HEAD hat sich während des Branch-Inventars geändert",
+    },
+    "err_wt_incomplete": {
+        "en": "incomplete worktree record",
+        "de": "unvollständiger Worktree-Eintrag",
+    },
+    "err_wt_no_path": {
+        "en": "worktree record has no path",
+        "de": "Worktree-Eintrag ohne Pfad",
+    },
+    "err_wt_dup_attr": {
+        "en": "duplicate worktree attribute",
+        "de": "doppeltes Worktree-Attribut",
+    },
+    "err_wt_invalid_path": {"en": "invalid worktree path", "de": "ungültiger Worktree-Pfad"},
+    "err_wt_bare_conflict": {
+        "en": "conflicting bare worktree state",
+        "de": "widersprüchlicher Bare-Worktree-Zustand",
+    },
+    "err_wt_invalid_head": {"en": "invalid worktree HEAD", "de": "ungültiger Worktree-HEAD"},
+    "err_wt_branch_conflict": {
+        "en": "conflicting worktree branch state",
+        "de": "widersprüchlicher Worktree-Branch-Zustand",
+    },
+    "err_wt_incomplete_or_dup": {
+        "en": "incomplete or duplicate worktree record",
+        "de": "unvollständiger oder doppelter Worktree-Eintrag",
+    },
+    "err_wt_empty": {"en": "worktree registry is empty", "de": "Worktree-Liste ist leer"},
+    "err_wt_absent": {
+        "en": "current worktree absent from registry",
+        "de": "aktueller Worktree fehlt in der Liste",
+    },
+    "err_wt_ambiguous": {
+        "en": "current worktree is ambiguous in registry",
+        "de": "aktueller Worktree ist in der Liste mehrdeutig",
+    },
+    "err_sub_invalid_index": {"en": "invalid index entry", "de": "ungültiger Index-Eintrag"},
+    "err_sub_dup_stage": {"en": "duplicate index stage", "de": "doppelte Index-Stufe"},
+    "err_sub_head_unknown": {
+        "en": "HEAD identity unknown during submodule inventory",
+        "de": "HEAD-Identität beim Submodul-Inventar unbekannt",
+    },
+    "err_sub_invalid_tree": {"en": "invalid tree entry", "de": "ungültiger Baum-Eintrag"},
+    "err_sub_invalid_sub_tree": {
+        "en": "invalid submodule tree entry",
+        "de": "ungültiger Submodul-Baum-Eintrag",
+    },
+    "err_sub_leaves_root": {
+        "en": "submodule path leaves parent worktree",
+        "de": "Submodul-Pfad verlässt den übergeordneten Arbeitsbaum",
+    },
+    "err_sub_symlink": {
+        "en": "submodule path traverses a symlink",
+        "de": "Submodul-Pfad durchläuft einen Symlink",
+    },
+    "err_sub_not_root": {
+        "en": "submodule path is not its repository root",
+        "de": "Submodul-Pfad ist nicht seine Repository-Wurzel",
+    },
+    "err_sub_head_changed": {
+        "en": "submodule HEAD changed during inventory",
+        "de": "Submodul-HEAD änderte sich während des Inventars",
+    },
+    "err_sub_parent_changed": {
+        "en": "parent HEAD or submodule index changed during inventory",
+        "de": "übergeordneter HEAD oder Submodul-Index änderte sich während des Inventars",
+    },
+    # Kommandozeilenhilfe (--help)
+    "cli_usage_prefix": {"en": "usage: ", "de": "Aufruf: "},
+    "cli_error_prefix": {"en": "error", "de": "Fehler"},
+    "cli_section_positional": {"en": "positional arguments", "de": "Positionsargumente"},
+    "cli_section_options": {"en": "options", "de": "Optionen"},
+    "cli_description": {
+        "en": "Fast TUI overview of every Git repo below the current directory.",
+        "de": (
+            "Schnelle Terminal-Übersicht über alle Git-Repositories unterhalb des aktuellen"
+            " Ordners."
+        ),
+    },
+    "cli_help_help": {
+        "en": "show this help message and exit",
+        "de": "diese Hilfe anzeigen und beenden",
+    },
+    "cli_version_help": {
+        "en": "show program's version number and exit",
+        "de": "Programmversion anzeigen und beenden",
+    },
+    "cli_root_help": {
+        "en": "start directory for the repo scan (default: current dir)",
+        "de": "Startordner für den Repo-Scan (Standard: aktueller Ordner)",
+    },
+    "cli_list_help": {
+        "en": "non-interactive text list",
+        "de": "nicht-interaktive Textliste",
+    },
+    "cli_json_help": {
+        "en": "non-interactive JSON output (machine-readable)",
+        "de": "nicht-interaktive JSON-Ausgabe (maschinenlesbar)",
+    },
+    "cli_file_diff_meta": {"en": "PATH", "de": "PFAD"},
+    "cli_file_diff_help": {
+        "en": "read one relative file diff; root must be its repository root",
+        "de": "einen relativen Datei-Diff lesen; root muss dessen Repository-Wurzel sein",
+    },
+    "cli_stashes_help": {
+        "en": "read all stashes grouped by file; optionally with --json",
+        "de": "alle Stashes nach Dateien gruppiert lesen; optional mit --json",
+    },
+    "cli_diff_mode_help": {
+        "en": "with --file-diff: combined (default), staged or unstaged",
+        "de": "mit --file-diff: combined (Standard), staged oder unstaged",
+    },
+    "cli_compare_meta_here": {"en": "HERE_JSON", "de": "HIER_JSON"},
+    "cli_compare_meta_there": {"en": "THERE_JSON", "de": "DORT_JSON"},
+    "cli_compare_help": {
+        "en": "compare two saved --json snapshots without scanning, SSH or fetch",
+        "de": "zwei gespeicherte Snapshots (aus --json) ohne Scan, SSH oder Fetch vergleichen",
+    },
+    "cli_color_help": {
+        "en": "colors for --list: auto uses a terminal unless NO_COLOR is set",
+        "de": "Farben für --list: auto nutzt ein Terminal, sofern NO_COLOR nicht gesetzt ist",
+    },
+    "cli_fetch_help": {
+        "en": "`git fetch` each repo before output (with --list/--json)",
+        "de": "vor der Ausgabe in jedem Repo `git fetch` ausführen (mit --list/--json)",
+    },
+    "cli_fetch_remote_help": {
+        "en": (
+            "with --list/--json, fetch only this remote in each scanned repo; "
+            "implies --fetch. Pass a repo as root to refresh one repo."
+        ),
+        "de": (
+            "mit --list/--json nur dieses Remote in jedem gescannten Repo abrufen; "
+            "impliziert --fetch. Ein einzelnes Repo als root aktualisiert nur dieses Repo."
+        ),
+    },
+    "cli_diff_meta": {"en": "HOST[:PATH]", "de": "HOST[:PFAD]"},
+    "cli_diff_help": {
+        "en": (
+            "compare this machine's repos with HOST over ssh and print "
+            "only the differences. Branches, index, and working trees stay "
+            "untouched; config.json may be created and --fetch updates safe "
+            "remote-tracking refs. Needs `ssh HOST` to work; "
+            "gitmaster_flash need NOT be installed there. PATH overrides "
+            "the directory scanned on the other side."
+        ),
+        "de": (
+            "die Repos dieses Rechners per SSH mit HOST vergleichen und nur "
+            "die Unterschiede ausgeben. Branches, Index und Arbeitsbäume bleiben "
+            "unberührt; config.json kann angelegt werden und --fetch aktualisiert "
+            "sichere Remote-Tracking-Refs. Setzt funktionierendes `ssh HOST` "
+            "voraus; gitmaster_flash muss dort NICHT installiert sein. PFAD "
+            "überschreibt den gescannten Ordner auf der Gegenseite."
+        ),
+    },
+    "cli_filter_help": {
+        "en": (
+            "only show repos whose path contains ALL whitespace-separated "
+            "terms (case-insensitive, any order). Applies to --list, "
+            "--json and --diff (there on both machines alike), and "
+            "preselects the filter in the TUI, where / changes it."
+        ),
+        "de": (
+            "nur Repos anzeigen, deren Pfad ALLE durch Leerzeichen getrennten "
+            "Begriffe enthält (Groß-/Kleinschreibung egal, beliebige Reihenfolge). "
+            "Gilt für --list, --json und --diff (dort auf beiden Rechnern gleich) "
+            "und wählt den Filter in der TUI vor, wo / ihn ändert."
+        ),
+    },
+    "cli_view_help": {
+        "en": (
+            "work view in addition to the path filter; comparisons keep "
+            "a repo on both sides when either side matches"
+        ),
+        "de": (
+            "Arbeitsansicht zusätzlich zum Pfadfilter; Vergleiche behalten "
+            "ein Repo auf beiden Seiten, sobald eine Seite passt"
+        ),
+    },
+    "cli_lang_help": {
+        "en": "UI language (overrides config; default: auto from $LC_ALL / $LANG)",
+        "de": "UI-Sprache (überschreibt Config; Standard: automatisch aus $LC_ALL / $LANG)",
+    },
+    "cli_demo_help": {
+        "en": "build a throwaway sandbox of fake repos and run on it",
+        "de": "eine Wegwerf-Sandbox aus Beispiel-Repos anlegen und darauf starten",
+    },
+    "cli_cd_file_meta": {"en": "FILE", "de": "DATEI"},
+    "cli_cd_file_help": {
+        "en": "(internal, for the gmf wrapper) write the ⏎ target path here",
+        "de": "(intern, für den gmf-Wrapper) schreibt den ⏎-Zielpfad hierhin",
     },
 }
