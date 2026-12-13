@@ -55,6 +55,7 @@ import curses
 import datetime
 import errno
 import hashlib
+import ipaddress
 import json
 import math
 import os
@@ -3206,6 +3207,8 @@ def check_remote(repo: Path, name: str, timeout: int) -> tuple[str, int, str]:
         r = run_git_logged(repo, "ls-remote", "--heads", "--", pinned_url, timeout=timeout)
     except subprocess.TimeoutExpired:
         return "timeout", 0, ""
+    except GitCancelled:
+        raise
     except (GitReadError, OSError, ValueError, RuntimeError) as exc:
         return "unknown", 0, terminal_text(_format_runtime_error(exc))[:160]
     if r.returncode == 0:
@@ -3294,7 +3297,13 @@ _GIT_CONTEXT = threading.local()
 
 
 class GitCallScope:
-    """Abbruchgrenze eines Scans; unabhängige Vordergrundaktionen bleiben aktiv."""
+    """Abbruchgrenze eines Scans; unabhängige Vordergrundaktionen bleiben aktiv.
+
+    `processes` hält laufende Kindprozesse allein als Diagnose- und
+    Testbestand fest; beendet werden sie ausschließlich von ihrem eigenen
+    Worker-Thread in `_communicate_git_process`, damit `cancel()` nie eine
+    bereits freigegebene PID signalisiert.
+    """
 
     def __init__(self) -> None:
         self.cancelled = threading.Event()
@@ -3347,36 +3356,59 @@ def _decode_process_output(output: bytes | str | None) -> str:
     return output if isinstance(output, str) else (output or b"").decode("utf-8", "surrogateescape")
 
 
-def _stop_and_collect_process_group(proc: subprocess.Popen) -> tuple[str, str]:
-    """Eine eigene Prozessgruppe beenden und höchstens fünf Sekunden einsammeln."""
+def _close_process_pipes(proc: subprocess.Popen) -> None:
+    for name in ("stdin", "stdout", "stderr"):
+        stream = getattr(proc, name, None)
+        if stream is not None:
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+
+def _stop_and_collect_process_group(proc: subprocess.Popen) -> tuple[str, str, bool]:
+    """Eine eigene Prozessgruppe beenden und höchstens fünf Sekunden einsammeln.
+
+    Liefert `(stdout, stderr, collected)`. Bei `collected=False` blieb eine
+    Ausgabe-Pipe trotz Beendigung über das 5-Sekunden-Limit hinaus offen.
+    """
     _kill_process_group(proc)
     try:
         out, err = proc.communicate(timeout=5)
-        return _decode_process_output(out), _decode_process_output(err)
+        return _decode_process_output(out), _decode_process_output(err), True
     except Exception:
         # Der ursprüngliche communicate()-Fehler bleibt die relevante Ursache;
         # Cleanupfehler dürfen ihn nicht ersetzen oder unendlich warten lassen.
-        return "", ""
+        _close_process_pipes(proc)
+        return "", "", False
 
 
 def _communicate_git_process(
-    proc: subprocess.Popen, timeout: int | None, scope: GitCallScope | None
-) -> tuple[bytes, bytes]:
+    proc: subprocess.Popen,
+    timeout: int | None,
+    scope: GitCallScope | None,
+    cmd: list[str],
+) -> tuple[str, str]:
     if scope is None:
-        return proc.communicate(timeout=timeout)
+        raw_out, raw_err = proc.communicate(timeout=timeout)
+        return _decode_process_output(raw_out), _decode_process_output(raw_err)
 
     # Der Worker beendet und erntet seine Prozessgruppe selbst. Ein Abbruch
     # aus der UI darf keine schon freigegebene PID mehr signalieren.
     deadline = None if timeout is None else time.monotonic() + timeout
     while True:
         if scope.cancelled.is_set():
-            if proc.returncode is None:
-                _kill_process_group(proc)
-            return proc.communicate(timeout=5)
+            out, err, collected = _stop_and_collect_process_group(proc)
+            if not collected or proc.returncode is None:
+                raise GitCancelled(" ".join(str(part) for part in cmd[:3]))
+            return out, err
         remaining = 0.1 if deadline is None else max(0.0, deadline - time.monotonic())
         try:
-            return proc.communicate(timeout=min(0.1, remaining))
+            raw_out, raw_err = proc.communicate(timeout=min(0.1, remaining))
+            return _decode_process_output(raw_out), _decode_process_output(raw_err)
         except subprocess.TimeoutExpired:
+            if scope.cancelled.is_set():
+                continue
             if deadline is not None and time.monotonic() >= deadline:
                 raise
 
@@ -3414,12 +3446,16 @@ def _run_process_group(
         )
         if scope is not None:
             scope.processes.add(proc)
-    with proc:
+    proc.__enter__()
+    try:
         try:
-            raw_out, raw_err = _communicate_git_process(proc, timeout, scope)
-            out, err = _decode_process_output(raw_out), _decode_process_output(raw_err)
+            out, err = _communicate_git_process(proc, timeout, scope, cmd)
+        except GitCancelled:
+            # Der Abbruchzweig in _communicate_git_process hat die
+            # Prozessgruppe bereits einmalig beendet und eingesammelt.
+            raise
         except subprocess.TimeoutExpired as exc:
-            out, err = _stop_and_collect_process_group(proc)
+            out, err, _ = _stop_and_collect_process_group(proc)
             raise subprocess.TimeoutExpired(
                 cmd, timeout if timeout is not None else exc.timeout, output=out, stderr=err
             ) from None
@@ -3428,16 +3464,31 @@ def _run_process_group(
             # (`KeyboardInterrupt`) und `SystemExit` erben nicht von Exception.
             # Die eigene Prozessgruppe erreicht das Signal des Terminals nicht,
             # also blieben Git, ssh und vom Hook gestartete Linter/Tests nach
-            # einem Abbruch verwaist zurück — und das `with` wartete danach auf
-            # genau sie. Hier wird nur aufgeräumt; die Ausnahme selbst geht
+            # einem Abbruch verwaist zurück — und das Aufräumen wartete danach
+            # auf genau sie. Hier wird nur aufgeräumt; die Ausnahme selbst geht
             # unverändert weiter an den Aufrufer.
             _stop_and_collect_process_group(proc)
             raise
-        finally:
-            if scope is not None:
-                with scope.lock:
-                    scope.processes.discard(proc)
-        return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+    finally:
+        _close_process_pipes(proc)
+        if proc.returncode is None:
+            wait = getattr(proc, "wait", None)
+            if callable(wait):
+                try:
+                    wait(timeout=0.5)
+                except subprocess.TimeoutExpired:
+                    pass
+        if proc.returncode is not None:
+            # Nur nach bestätigtem Ende an Popen.__exit__ übergeben, damit ein
+            # blockiertes Kind dort nicht ohne Zeitgrenze auf wait() hängt.
+            proc.__exit__(None, None, None)
+        if scope is not None:
+            with scope.lock:
+                scope.processes.discard(proc)
+    returncode = proc.returncode
+    if returncode is None:
+        raise GitCancelled(" ".join(str(part) for part in cmd[:3]))
+    return subprocess.CompletedProcess(cmd, returncode, out, err)
 
 
 def _pinned_remote_url(args: tuple | list) -> tuple[str, str] | None:
@@ -3739,16 +3790,63 @@ class _RemoteAddress:
     path: str = ""
     host: str = ""
     user: str = ""
+    port: int | None = None
     url: urllib.parse.SplitResult | None = None
+
+
+def _parse_scp_host_spec(host_spec: str, *, bracketed: bool) -> tuple[str, int | None]:
+    if not host_spec or any(char.isspace() for char in host_spec):
+        raise ValueError("invalid SCP remote host")
+    if ":" not in host_spec:
+        if host_spec.startswith("-") or not _normal_host(host_spec):
+            raise ValueError("invalid SCP remote host")
+        return host_spec, None
+    if not bracketed:
+        raise ValueError("invalid SCP remote host")
+    try:
+        if isinstance(ipaddress.ip_address(host_spec), ipaddress.IPv6Address):
+            return host_spec, None
+    except ValueError:
+        pass
+    base_host, _, raw_port = host_spec.rpartition(":")
+    if (
+        not base_host
+        or ":" in base_host
+        or base_host.startswith("-")
+        or not _normal_host(base_host)
+        or not raw_port
+        or not (raw_port.isascii() and raw_port.isdigit())
+    ):
+        raise ValueError("invalid SCP remote host or port")
+    port = int(raw_port)
+    if not 1 <= port <= 65535:
+        raise ValueError("invalid SCP remote port")
+    return base_host, port
 
 
 def _parse_remote_address(raw: str) -> _RemoteAddress:
     if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*::", raw):
         return _RemoteAddress("helper")
     if "://" in raw:
+        # Git sucht global nach "://": Ohne gültiges führendes Schema weist Git
+        # die Adresse als nicht unterstütztes Protokoll ab (z.B. file:foo://bar).
+        if not re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", raw):
+            raise ValueError("invalid remote URL scheme")
         parsed = urllib.parse.urlsplit(raw)
-        if parsed.scheme:
-            return _RemoteAddress("url", url=parsed)
+        scheme = parsed.scheme.lower()
+        if scheme != "file":
+            hostname = parsed.hostname or ""
+            if (
+                not hostname
+                or not _normal_host(hostname)
+                or hostname.startswith("-")
+                or (scheme in _SSH_URL_SCHEMES and (parsed.username or "").startswith("-"))
+            ):
+                raise ValueError("invalid remote URL host")
+            # Ungültige Ports früh zentral ablehnen, damit Zielidentität, Anzeige
+            # und argv-Prüfung nicht auseinanderlaufen.
+            _ = parsed.port
+        return _RemoteAddress("url", url=parsed)
     host_prefix, colon, _ = raw.partition(":")
     if not colon or "/" in host_prefix or raw.startswith(("/", "./", "../", "~")):
         return _RemoteAddress("local", path=raw)
@@ -3763,15 +3861,28 @@ def _parse_remote_address(raw: str) -> _RemoteAddress:
     if match is None:
         raise ValueError("invalid SCP remote address")
     hostpart, path = match.groups()
+    bracketed = False
     if hostpart.startswith("["):
         hostpart = hostpart[1:-1]
+        bracketed = True
     if hostpart.count("@") > 1:
         raise ValueError("ambiguous SCP remote user")
-    user, _, host = hostpart.rpartition("@")
-    host = host.removeprefix("[").removesuffix("]")
-    if not host or any(char.isspace() for char in host):
-        raise ValueError("invalid SCP remote host")
-    return _RemoteAddress("scp", path=path, host=host, user=user)
+    if "@" in hostpart:
+        user, _, host_spec = hostpart.partition("@")
+        if (
+            not user
+            or ":" in user
+            or user.startswith("-")
+            or any(char.isspace() for char in user)
+        ):
+            raise ValueError("invalid SCP remote user")
+    else:
+        user, host_spec = "", hostpart
+    if not bracketed and host_spec.startswith("[") and host_spec.endswith("]"):
+        host_spec = host_spec[1:-1]
+        bracketed = True
+    host, port = _parse_scp_host_spec(host_spec, bracketed=bracketed)
+    return _RemoteAddress("scp", path=path, host=host, user=user, port=port)
 
 
 def canonical_remote_target(url: str, repo: Path | None = None) -> RemoteTarget:
@@ -3792,6 +3903,7 @@ def canonical_remote_target(url: str, repo: Path | None = None) -> RemoteTarget:
         scheme = "scp"
         host = _normal_host(address.host)
         is_local = False
+        port = address.port
         user = address.user
         # SCP ohne einen führenden Slash ist benutzerabhängig. Hosting-Dienste
         # ordnen den virtuellen Benutzer „git“ dem HTTPS-Namensraum zu.
@@ -3835,7 +3947,7 @@ def canonical_remote_target(url: str, repo: Path | None = None) -> RemoteTarget:
         # als anderes Ziel als `ssh://…`, und eine gewöhnliche Konfiguration
         # war ohne Not blockiert. `git+ssh`/`ssh+git` sprechen ebenfalls SSH.
         default_port = (
-            (scheme in {"ssh", "git+ssh", "ssh+git"} and port == 22)
+            (scheme in {"scp", "ssh", "git+ssh", "ssh+git"} and port == 22)
             or (scheme == "https" and port == 443)
             or (scheme == "http" and port == 80)
             or (scheme == "git" and port == 9418)
@@ -3955,6 +4067,8 @@ def read_remote_config_or_none(repo: Path, cfg: dict, name: str) -> RemoteConfig
     """
     try:
         return read_remote_configs(repo, cfg, name=name).get(name)
+    except GitCancelled:
+        raise
     except (subprocess.TimeoutExpired, GitReadError, OSError, ValueError, RuntimeError):
         return None
 
@@ -4618,6 +4732,9 @@ def display_remote_url(url: str) -> str:
     try:
         return _display_remote_address(raw, _parse_remote_address(raw))
     except ValueError:
+        match = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*)://", raw)
+        if match is not None and match.group(1).lower() != "file":
+            return terminal_text(t("err_invalid_target_scheme", scheme=match.group(1)))
         return t("err_remote_invalid_target")
 
 
@@ -5079,6 +5196,8 @@ def inspect_transfer(
             return TransferCheck("operation-in-progress")
         approved_ref = f"refs/heads/{branch}"
         approved = _read_transfer_worktree(repo, approved_ref, timeout)
+    except GitCancelled:
+        raise
     except (GitReadError, ValueError, RuntimeError, OSError):
         return TransferCheck("inspect-failed")
     worktree_fingerprint = hashlib.sha256(

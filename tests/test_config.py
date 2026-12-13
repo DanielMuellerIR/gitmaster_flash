@@ -723,6 +723,53 @@ class LocalizedCliAndConfigWarningTests(unittest.TestCase):
         with mock.patch.object(gmf_module, "UI_LANG", "de"):
             self.assertEqual(cmp_mod.localize_repo_error(topo_en, gmf_module.t), topo_de)
 
+        # Mehrere ': ' im inneren Fehlertext dürfen weder Pfad noch Lockname verzerren:
+        # Deutsche Wrapper bleiben direkt trennbar, mehrdeutige englische bleiben unverändert.
+        topo_colon_de = (
+            "Topologie-Pfad /tmp/a: b/repo kann nicht aufgelöst werden: OSError: broken: pipe"
+        )
+        topo_de_sep_in_path = (
+            "Topologie-Pfad ./a kann nicht aufgelöst werden: b/repo "
+            "kann nicht aufgelöst werden: Ein-/Ausgabefehler (EACCES)"
+        )
+        topo_de_sep_in_path_en = (
+            "cannot resolve topology path ./a kann nicht aufgelöst werden: b/repo: "
+            "I/O error (EACCES)"
+        )
+        topo_colon_en = "cannot resolve topology path /tmp/repo: OSError: broken: pipe"
+        topo_path_colon_en = "cannot resolve topology path ./a: b/repo: broken pipe"
+        lock_known_en = "cannot lock index.lock: I/O error (EACCES)"
+        lock_known_de = "index.lock kann nicht gesperrt werden: Ein-/Ausgabefehler (EACCES)"
+        lock_colon_en = "cannot lock index.lock: OSError: broken: pipe"
+        lock_colon_de = "index.lock kann nicht gesperrt werden: OSError: broken: pipe"
+        with mock.patch.object(gmf_module, "UI_LANG", "de"):
+            self.assertEqual(
+                cmp_mod.localize_repo_error(topo_colon_de, gmf_module.t), topo_colon_de
+            )
+            self.assertEqual(
+                cmp_mod.localize_repo_error(topo_colon_en, gmf_module.t), topo_colon_en
+            )
+            self.assertEqual(
+                cmp_mod.localize_repo_error(topo_path_colon_en, gmf_module.t),
+                topo_path_colon_en,
+            )
+            self.assertEqual(
+                cmp_mod.localize_repo_error(lock_known_en, gmf_module.t), lock_known_de
+            )
+            self.assertEqual(
+                cmp_mod.localize_repo_error(lock_colon_de, gmf_module.t), lock_colon_de
+            )
+        self.assertEqual(cmp_mod._normalize_repo_error(lock_colon_de), lock_colon_en)
+        self.assertEqual(
+            cmp_mod._normalize_repo_error(topo_de_sep_in_path), topo_de_sep_in_path_en
+        )
+
+        # Abschließende Zeilenumbrüche dürfen nicht asymmetrisch in DE verschluckt werden.
+        trailing_de = "git status fehlgeschlagen (Exit 128)\n"
+        trailing_en = "git status failed (exit 128)\n"
+        self.assertEqual(cmp_mod._normalize_repo_error(trailing_de), trailing_de)
+        self.assertEqual(cmp_mod._normalize_repo_error(trailing_en), trailing_en)
+
         json_en = gmf_module.TR["config_err_json"]["en"].format(line=2, col=5)
         json_de = gmf_module.TR["config_err_json"]["de"].format(line=2, col=5)
         self.assertEqual(cmp_mod._normalize_repo_error(json_de), json_en)

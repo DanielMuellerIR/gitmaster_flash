@@ -151,14 +151,107 @@ def managed_block(original: bytes, *allowed: bytes) -> bytes | None:
     raise ValueError(g.t("linux_registration_conflict"))
 
 
-def active_lines(content: bytes) -> bytes:
-    return b"\n".join(line for line in content.splitlines() if not line.lstrip().startswith(b"#"))
+def active_lines(content: bytes, shell: str = "bash") -> bytes:
+    """Kommentare entfernen und echte Zeilenfortsetzungen pro Shell verbinden."""
+    logical: list[bytes] = []
+    pending = bytearray()
+    quote: bytes | None = None
+    token_start = True
+    for raw_line in content.splitlines():
+        if not pending and quote is None and raw_line.lstrip().startswith(b"#"):
+            continue
+        escaped = False
+        if not pending and quote is None:
+            token_start = True
+        cut = len(raw_line)
+        i = 0
+        while i < len(raw_line):
+            ch = raw_line[i : i + 1]
+            if quote == b"'":
+                if shell == "fish" and escaped:
+                    escaped = False
+                elif shell == "fish" and ch == b"\\":
+                    escaped = True
+                elif ch == b"'":
+                    quote = None
+                    token_start = False
+                i += 1
+                continue
+            if quote == b'"':
+                if escaped:
+                    escaped = False
+                elif ch == b"\\":
+                    escaped = True
+                elif ch == b'"':
+                    quote = None
+                    token_start = False
+                i += 1
+                continue
+            if quote == b"$'":
+                if escaped:
+                    escaped = False
+                elif ch == b"\\":
+                    escaped = True
+                elif ch == b"'":
+                    quote = None
+                    token_start = False
+                i += 1
+                continue
+            if escaped:
+                escaped = False
+                token_start = False
+                i += 1
+                continue
+            if shell != "fish" and ch == b"$" and raw_line[i + 1 : i + 2] == b"'":
+                quote = b"$'"
+                token_start = False
+                i += 2
+                continue
+            if ch == b"\\":
+                escaped = True
+                i += 1
+                continue
+            if ch == b"'":
+                quote = b"'"
+                token_start = False
+                i += 1
+                continue
+            if ch == b'"':
+                quote = b'"'
+                token_start = False
+                i += 1
+                continue
+            if ch == b"#" and token_start:
+                cut = i
+                break
+            token_start = ch in b" \t;|&()"
+            i += 1
+        # Zeilenfortsetzungen gelten nicht in Kommentaren oder einfachen/ANSI-C-Quotes;
+        # in fish ebenfalls nicht innerhalb doppelter Quotes.
+        continues = escaped and (quote is None or (quote == b'"' and shell != "fish"))
+        if continues:
+            pending.extend(raw_line[: cut - 1])
+            continue
+        pending.extend(raw_line[:cut])
+        if quote in (b"'", b'"'):
+            # Mehrzeilige Quotes behalten ihren Umbruch innerhalb derselben
+            # logischen Zeile, damit gültige mehrzeilige Aliase erkennbar bleiben.
+            pending.append(10)
+            continue
+        logical.append(bytes(pending))
+        pending.clear()
+        quote = None
+        token_start = True
+    if pending:
+        logical.append(bytes(pending))
+    return b"\n".join(logical)
 
 
 STARTUP_COMMAND = (
     rb"(?:^|[;(){}&|])[ \t]*"
     rb"(?:(?:if|then|elif|else|while|until|do|!|builtin|command|noglob|nocorrect|time)[ \t]+)*"
 )
+_ALIAS_COMMAND_RE = re.compile(STARTUP_COMMAND + rb"alias(?=[ \t])", re.MULTILINE)
 
 
 def check_definitions(content: bytes) -> None:
@@ -176,20 +269,115 @@ def check_definitions(content: bytes) -> None:
         raise ValueError(g.t("linux_registration_conflict"))
 
 
+def _parse_alias_words(content: bytes, pos: int, shell: str) -> tuple[list[str], int]:
+    """Liest Alias-Argumente bis zum nächsten Kommandotrenner oder bricht konservativ ab."""
+    words: list[str] = []
+    length = len(content)
+    while pos < length:
+        while pos < length and content[pos : pos + 1] in b" \t":
+            pos += 1
+        if pos >= length:
+            break
+        ch = content[pos : pos + 1]
+        if ch == b"#":
+            newline = content.find(b"\n", pos)
+            return words, length if newline == -1 else newline + 1
+        if ch in b"\n;|&)":
+            break
+        word = bytearray()
+        while pos < length:
+            ch = content[pos : pos + 1]
+            if ch in b" \t\n;|&)":
+                break
+            if ch in b"(`":
+                # Kommandoersetzung oder Subshell-Syntax wird ohne Ausführung
+                # nicht ausgewertet; konservativ als Konflikt behandeln.
+                raise ValueError(g.t("linux_registration_conflict"))
+            if ch == b"$" and content[pos + 1 : pos + 2] == b"'":
+                # ANSI-C-Quoting ($'...') kann Escapes wie $'\x67mf' enthalten.
+                raise ValueError(g.t("linux_registration_conflict"))
+            if ch == b"'":
+                pos += 1
+                closed = False
+                while pos < length:
+                    c = content[pos : pos + 1]
+                    if shell == "fish" and c == b"\\" and pos + 1 < length:
+                        nxt = content[pos + 1 : pos + 2]
+                        if nxt in b"'\\":
+                            word.extend(nxt)
+                            pos += 2
+                            continue
+                    if c == b"'":
+                        pos += 1
+                        closed = True
+                        break
+                    word.extend(c)
+                    pos += 1
+                if not closed:
+                    raise ValueError(g.t("linux_registration_conflict"))
+                continue
+            if ch == b'"':
+                pos += 1
+                closed = False
+                while pos < length:
+                    c = content[pos : pos + 1]
+                    if c == b"\\":
+                        if pos + 1 >= length:
+                            raise ValueError(g.t("linux_registration_conflict"))
+                        nxt = content[pos + 1 : pos + 2]
+                        if shell == "fish":
+                            word.extend(nxt if nxt in b'"\\$' else b"\\" + nxt)
+                        else:
+                            word.extend(nxt if nxt in b'"\\$`' else b"\\" + nxt)
+                        pos += 2
+                        continue
+                    if shell != "fish" and (
+                        (c == b"$" and content[pos + 1 : pos + 2] == b"(") or c == b"`"
+                    ):
+                        # Verschachtelte Quotes innerhalb von "$(...)" / "`...`"
+                        # könnten nachfolgende Alias-Definitionen verdecken.
+                        raise ValueError(g.t("linux_registration_conflict"))
+                    if c == b'"':
+                        pos += 1
+                        closed = True
+                        break
+                    word.extend(c)
+                    pos += 1
+                if not closed:
+                    raise ValueError(g.t("linux_registration_conflict"))
+                continue
+            if ch == b"\\":
+                if pos + 1 >= length:
+                    raise ValueError(g.t("linux_registration_conflict"))
+                word.extend(content[pos + 1 : pos + 2])
+                pos += 2
+                continue
+            word.extend(ch)
+            pos += 1
+        words.append(os.fsdecode(bytes(word)))
+    return words, pos
+
+
 def check_alias_definitions(content: bytes, shell: str) -> None:
-    # Nur ein ungeschütztes # am Wortanfang beginnt einen Kommentar.
-    # shlex entfernt Quotes, würde # aber auch mitten im Wort abschneiden.
-    word = rb"""(?!#)(?:'[^'\n]*'|"(?:\\.|[^"\\\n])*"|\\.|[^'"\\;|&() \t\n])+"""
-    arguments = rb"((?:" + word + rb"(?:[ \t]+" + word + rb")*)?)(?:[ \t]*#[^\n]*)?"
-    for alias in re.finditer(STARTUP_COMMAND + rb"alias[ \t]+" + arguments, content, re.MULTILINE):
-        lexer = shlex.shlex(os.fsdecode(alias.group(1)), posix=True)
-        lexer.whitespace_split = True
-        lexer.commenters = ""
-        words = [word for word in lexer if not word.startswith("-")]
+    cursor = 0
+    while cursor < len(content):
+        alias = _ALIAS_COMMAND_RE.search(content, cursor)
+        if alias is None:
+            break
+        words, cursor = _parse_alias_words(content, alias.end(), shell)
+        positional: list[str] = []
+        options_done = False
+        for word in words:
+            if not options_done and word == "--":
+                options_done = True
+                continue
+            if not options_done and word.startswith("-"):
+                continue
+            positional.append(word)
         if shell == "fish":
-            names = [words[0].partition("=")[0]] if words else []
+            names = [positional[0].partition("=")[0]] if positional else []
         else:
-            names = [word.partition("=")[0] for word in words if "=" in word]
+            names = [word.partition("=")[0] for word in positional if "=" in word]
         if set(names) & {"gmf", "source", "."}:
             raise ValueError(g.t("linux_registration_conflict"))
 
@@ -206,9 +394,10 @@ def check_errexit(content: bytes, shell: str) -> None:
 
 
 def check_bashrc(content: bytes, installed_block: bytes | None) -> None:
-    active = active_lines(content.replace(installed_block, b"") if installed_block else content)
-    # Ohne Zeilenumbruch kann ein Name über mehrere physische Zeilen verteilt sein.
-    active = re.sub(rb"(?<!\\)((?:\\\\)*)\\\n", rb"\1", active)
+    active = active_lines(
+        content.replace(installed_block, b"") if installed_block else content,
+        "bash",
+    )
     if b"<<" in active:
         raise ValueError(g.t("linux_complex_rc"))
     check_definitions(active)
@@ -246,7 +435,7 @@ def run_zsh_checker(*args: str, content: bytes = b"") -> subprocess.CompletedPro
 
 
 def check_zshrc(content: bytes, wrapper: Path, legacy: Path) -> Path | None:
-    active = active_lines(content)
+    active = active_lines(content, "zsh")
     check_definitions(active)
     check_alias_definitions(active, "zsh")
     check_errexit(active, "zsh")
@@ -266,7 +455,7 @@ def appended_block(original: bytes, block: bytes) -> bytes:
 def check_fish_config(config: Path) -> None:
     for path in (config / "fish/config.fish", *(config / "fish/conf.d").glob("*.fish")):
         try:
-            content = active_lines(path.read_bytes())
+            content = active_lines(path.read_bytes(), "fish")
         except FileNotFoundError:
             continue
         check_definitions(content)

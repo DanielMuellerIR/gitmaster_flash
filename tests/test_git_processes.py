@@ -1032,6 +1032,100 @@ class GitCancelTests(unittest.TestCase):
         )
         self.assertFalse(self.scope.processes)
 
+    def test_cancelled_cleanup_timeout_collects_only_once_and_raises_cancelled(self):
+        class HangingPipePopen:
+            def __init__(self, _cmd, **_kwargs):
+                self.pid = 999999
+                self.returncode = None
+                self.communicate_calls = 0
+                self.stdout = mock.Mock()
+                self.stderr = mock.Mock()
+                self.stdin = None
+                self.wait_timeouts = []
+                self.exited = False
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.exited = True
+                return False
+
+            def communicate(self, timeout=None):
+                self.communicate_calls += 1
+                if self.communicate_calls == 1:
+                    self.scope.cancel()
+                raise subprocess.TimeoutExpired(["git", "fetch"], timeout)
+
+            def wait(self, timeout=None):
+                self.wait_timeouts.append(timeout)
+                raise subprocess.TimeoutExpired(["git", "fetch"], timeout)
+
+            def kill(self):
+                pass
+
+        HangingPipePopen.scope = self.scope
+        created = []
+
+        def fake_popen(*args, **kwargs):
+            proc = HangingPipePopen(*args, **kwargs)
+            created.append(proc)
+            return proc
+
+        with (
+            mock.patch("gitmaster_flash.subprocess.Popen", side_effect=fake_popen),
+            mock.patch("gitmaster_flash._kill_process_group") as killpg,
+            self.assertRaises(gmf_module.GitCancelled),
+        ):
+            self.scope.call(
+                gmf_module._run_process_group,
+                ["git", "fetch", "origin"],
+                stdin=subprocess.DEVNULL,
+                timeout=30,
+            )
+
+        proc = created[0]
+        # 1x Polling-Aufruf + genau 1x Cleanup-Aufruf (kein doppeltes 5s-Warten).
+        self.assertEqual(proc.communicate_calls, 2)
+        self.assertEqual(killpg.call_count, 1)
+        self.assertEqual(proc.wait_timeouts, [0.5])
+        self.assertFalse(proc.exited)
+        proc.stdout.close.assert_called()
+        proc.stderr.close.assert_called()
+        self.assertFalse(self.scope.processes)
+
+    def test_git_cancelled_propagates_through_remote_and_transfer_helpers(self):
+        cancelled = gmf_module.GitCancelled("scan cancelled")
+        with (
+            mock.patch.object(gmf_module, "read_remote_configs", side_effect=cancelled),
+            self.assertRaises(gmf_module.GitCancelled),
+        ):
+            gmf_module.read_remote_config_or_none(Path("/tmp"), DEFAULT_CONFIG, "origin")
+
+        with (
+            mock.patch.object(gmf_module, "read_remote_configs", side_effect=cancelled),
+            self.assertRaises(gmf_module.GitCancelled),
+        ):
+            gmf_module.inspect_transfer(Path("/tmp"), "origin", "main", "push")
+
+        fake_target = gmf_module.canonical_remote_target("https://example.invalid/org/repo.git")
+        fake_remote = gmf_module.RemoteConfig(
+            name="origin",
+            fetch_urls=["https://example.invalid/org/repo.git"],
+            push_urls=["https://example.invalid/org/repo.git"],
+            fetch_targets=[fake_target],
+            push_targets=[fake_target],
+        )
+        with (
+            mock.patch.object(
+                gmf_module, "read_remote_configs", return_value={"origin": fake_remote}
+            ),
+            mock.patch.object(gmf_module, "repo_transport_override", return_value=None),
+            mock.patch.object(gmf_module, "run_git_logged", side_effect=cancelled),
+            self.assertRaises(gmf_module.GitCancelled),
+        ):
+            gmf_module.check_remote(Path("/tmp"), "origin", 5)
+
 
 class BackgroundScanTests(unittest.TestCase):
     """Der Hintergrund-Scan als solcher: Meldungen, Reihenfolge, Abbruch."""

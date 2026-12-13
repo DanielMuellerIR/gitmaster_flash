@@ -105,6 +105,7 @@ raise SystemExit(int(os.environ.get('GMF_TEST_RC', '0')))
         original = (
             b'alias ga="git add . && git status"; alias reload="builtin source ~/.bashrc"\n'
             b"alias first=foo#bar # gmf=echo; alias source=echo\n"
+            b"alias multi='one\ntwo'\n"
         )
         rc.write_bytes(original)
         self.install()
@@ -113,12 +114,46 @@ raise SystemExit(int(os.environ.get('GMF_TEST_RC', '0')))
         for shell, alias in (
             ("bash", b"alias first='echo a' gmf='echo b'"),
             ("bash", b"alias first=foo#bar gmf=echo"),
+            ("bash", b"alias foo=$(echo hi) gmf=echo"),
+            ("zsh", b"alias foo=$(echo hi) gmf=echo"),
+            ("zsh", b"alias foo=$'can\\'t' gmf=echo"),
+            ("zsh", b"alias foo=$'a\\'b' gmf=$'c\\'d'"),
+            ("zsh", b"alias $'\\x67mf'=echo"),
             ("zsh", b"alias -g -- 'gmf=echo b'"),
             ("fish", b"alias --save gmf 'echo b'"),
+            ("fish", b"alias foo (echo hi)"),
         ):
-            with self.subTest(shell=shell):
+            with self.subTest(shell=shell, alias=alias):
                 with self.assertRaises(ValueError):
                     installer.check_alias_definitions(alias, shell)
+
+    def test_line_continuations_are_resolved_for_zsh_and_fish_checks(self):
+        wrapper = self.repo / "gmf.zsh"
+        legacy = self.config / "gitmaster_flash/shell/gmf.zsh"
+        for continued in (
+            b"alias \\\ngmf=echo\n",
+            b"alias g\\\nmf=echo\n",
+            b"alias a=1 \\\ngmf=echo\n",
+            b"alias first=x\\ \\\n#tag gmf=echo\n",
+            b"echo ok # comment \\\nalias gmf=echo\n",
+        ):
+            with self.subTest(shell="zsh", content=continued):
+                with self.assertRaises(ValueError):
+                    installer.check_zshrc(continued, wrapper, legacy)
+
+        for continued in (
+            b"alias \\\ngmf=echo\n",
+            b"alias g\\\nmf=echo\n",
+            b"alias --save \\\ngmf 'echo hi'\n",
+            b"echo ok # comment \\\nalias gmf=echo\n",
+        ):
+            fish_config = self.root / "fish-cont-config"
+            fish_file = fish_config / "fish/config.fish"
+            fish_file.parent.mkdir(parents=True, exist_ok=True)
+            fish_file.write_bytes(continued)
+            with self.subTest(shell="fish", content=continued):
+                with self.assertRaises(ValueError):
+                    installer.check_fish_config(fish_config)
 
     def test_printed_activation_command_uses_the_exact_path(self):
         wrapper = self.home / "wrapper\nquote'backslash\\\n"

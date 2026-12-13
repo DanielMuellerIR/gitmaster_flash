@@ -1133,8 +1133,12 @@ class RemoteSecurityTests(unittest.TestCase):
         examples = (
             ("git@[example.invalid]:org/repo.git", "git@example.invalid:org/repo.git"),
             ("[git@example.invalid]:org/repo.git", "git@example.invalid:org/repo.git"),
+            ("[git@github.com:22]:org/repo.git", "git@github.com:org/repo.git"),
+            ("git@[github.com:22]:org/repo.git", "git@github.com:org/repo.git"),
+            ("[git@github.com:2222]:org/repo.git", "ssh://git@github.com:2222/org/repo.git"),
             ("[example.invalid]:repo.git", "example.invalid:repo.git"),
             ("git@[2001:db8::1]:org/repo.git", "ssh://git@[2001:db8::1]/org/repo.git"),
+            ("[git@2001:db8::1]:org/repo.git", "ssh://git@[2001:db8::1]/org/repo.git"),
         )
         for spelling, equivalent in examples:
             with self.subTest(address=spelling):
@@ -1144,6 +1148,49 @@ class RemoteSecurityTests(unittest.TestCase):
                 self.assertEqual(display_remote_url(spelling), spelling)
                 self.assertTrue(gmf_module._argv_safe_remote_url(spelling))
                 self.assertTrue(gmf_module._argv_safe_remote_url(equivalent))
+        self.assertTrue(canonical_remote_target("[git@github.com:22]:org/repo.git").is_github)
+        self.assertTrue(canonical_remote_target("git@[github.com:22]:org/repo.git").is_github)
+        self.assertNotEqual(
+            canonical_remote_target("[git@github.com:2222]:org/repo.git"),
+            canonical_remote_target("git@github.com:org/repo.git"),
+        )
+
+    def test_malformed_embedded_scheme_and_bracketed_scp_forms_are_rejected(self):
+        invalid = (
+            "file:foo://bar",
+            "host1:a://b",
+            "host2:a://b",
+            "./foo://bar",
+            "https:///org/repo",
+            "https://./org/repo",
+            "ssh://-oProxyCommand=id/org/repo",
+            "ssh://-oProxyCommand=id@example.com/org/repo",
+            "[@example.com]:org/repo",
+            "[-oProxyCommand=id]:org/repo",
+            "git@[-oProxyCommand=id]:org/repo",
+            "[-oProxyCommand=id@example.com]:org/repo",
+            "[user:secret@example.com]:org/repo",
+            "[github.com:0]:org/repo.git",
+            "[github.com:65536]:org/repo.git",
+            "[github.com:abc]:org/repo.git",
+            "[github.com:]:org/repo.git",
+            "[.]:org/repo.git",
+        )
+        for url in invalid:
+            with self.subTest(url=url):
+                with self.assertRaises(ValueError):
+                    canonical_remote_target(url)
+                self.assertFalse(gmf_module._argv_safe_remote_url(url))
+                shown = display_remote_url(url)
+                self.assertNotIn("secret", shown)
+        self.assertEqual(
+            display_remote_url("https:///org/repo"),
+            gmf_module.t("err_invalid_target_scheme", scheme="https"),
+        )
+        self.assertEqual(
+            display_remote_url("file:foo://bar"),
+            gmf_module.t("err_remote_invalid_target"),
+        )
 
     def test_endpoint_fingerprint_omits_credentials_query_and_git_suffix(self):
         a = canonical_remote_target("https://user:secret@example.com/org/repo.git?token=x")

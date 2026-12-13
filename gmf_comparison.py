@@ -161,63 +161,79 @@ _TRANSLATABLE_ERROR_KEYS = tuple(
 _DE_TO_EN_ERROR = {TR[key]["de"]: TR[key]["en"] for key in _TRANSLATABLE_ERROR_KEYS}
 _EN_TO_KEY_ERROR = {TR[key]["en"]: key for key in _TRANSLATABLE_ERROR_KEYS}
 
-_DE_GIT_CMD_FAILED_RE = re.compile(r"^git (.+) fehlgeschlagen \(Exit (-?\d+)\)$")
-_EN_GIT_CMD_FAILED_RE = re.compile(r"^git (.+) failed \(exit (-?\d+)\)$")
-_DE_CONFIG_ERR_JSON_RE = re.compile(r"^ungültiges JSON in Zeile (\d+), Spalte (\d+)$")
-_EN_CONFIG_ERR_JSON_RE = re.compile(r"^invalid JSON at line (\d+), column (\d+)$")
-_DE_CONFIG_ERR_OS_RE = re.compile(r"^Ein-/Ausgabefehler \(([^)]+)\)$")
-_EN_CONFIG_ERR_OS_RE = re.compile(r"^I/O error \(([^)]+)\)$")
-_DE_ACTION_TIMEOUT_RE = re.compile(
-    r"^git (.+) brauchte länger als (\d+)s und wurde abgebrochen "
-    r"\(langsamer pre-commit-Hook oder langsames Netz\?\)\.$"
+
+def _compile_tr_regex(
+    template: str, field_patterns: dict[str, str], flags: int = 0
+) -> re.Pattern[str]:
+    """Baut aus einem TR-Vorlagentext einen vollständig verankerten Regex (\\A…\\Z)."""
+    parts: list[str] = []
+    pos = 0
+    for match in re.finditer(r"\{([A-Za-z_][A-Za-z0-9_]*)\}", template):
+        parts.append(re.escape(template[pos : match.start()]))
+        field = match.group(1)
+        parts.append(f"(?P<{field}>{field_patterns[field]})")
+        pos = match.end()
+    parts.append(re.escape(template[pos:]))
+    return re.compile(r"\A" + "".join(parts) + r"\Z", flags)
+
+
+# Erkennung und kanonische Darstellung werden gemeinsam aus TR abgeleitet, damit
+# neue oder geänderte Fehlertexte nicht still gegen feste Regexes driften.
+# Bei späteren Textänderungen in TR müssten historische Snapshot-Texte bei Bedarf
+# als zusätzliche Lesemuster ergänzt werden.
+_LEAF_ERROR_SPECS: tuple[tuple[str, dict[str, str], int], ...] = (
+    ("err_git_cmd_failed", {"cmd": r".+", "code": r"-?\d+"}, 0),
+    ("config_err_json", {"line": r"\d+", "col": r"\d+"}, 0),
+    ("config_err_os", {"code": r"[^)]+"}, 0),
+    ("transfer_timeout", {"cmd": r".+", "s": r"\d+"}, 0),
+    ("action_timeout", {"cmd": r".+", "s": r"\d+"}, 0),
+    ("err_invalid_target_scheme", {"scheme": r"[A-Za-z][A-Za-z0-9+.-]*"}, 0),
 )
-_EN_ACTION_TIMEOUT_RE = re.compile(
-    r"^git (.+) took longer than (\d+)s and was cancelled "
-    r"\(slow pre-commit hook or slow network\?\)\.$"
+_LEAF_ERROR_PATTERNS: tuple[tuple[str, re.Pattern[str], re.Pattern[str]], ...] = tuple(
+    (
+        key,
+        _compile_tr_regex(TR[key]["de"], fields, flags),
+        _compile_tr_regex(TR[key]["en"], fields, flags),
+    )
+    for key, fields, flags in _LEAF_ERROR_SPECS
 )
-_DE_TRANSFER_TIMEOUT_RE = re.compile(
-    r"^git (.+) brauchte länger als (\d+)s; der Ausgang ist unklar\. "
-    r"Remote- oder Tracking-Refs können geändert sein — vor dem Wiederholen fetchen/prüfen\.$"
+
+# Wrapper-Fehler betten einen inneren Fehlertext ({err}) ein; re.DOTALL erhält
+# mehrzeilige Details oder Dateipfade mit Umbrüchen symmetrisch in DE und EN,
+# während \A…\Z verhindert, dass ein abschließendes LF still abgeschnitten wird.
+_WRAPPER_ERROR_SPECS: tuple[tuple[str, dict[str, str], int], ...] = (
+    ("err_topology_path", {"path": r".+?", "err": r".+"}, re.DOTALL),
+    ("err_commit_read_index", {"err": r".+"}, re.DOTALL),
+    ("err_commit_cannot_lock", {"name": r".+?", "err": r".+"}, re.DOTALL),
 )
-_EN_TRANSFER_TIMEOUT_RE = re.compile(
-    r"^git (.+) took longer than (\d+)s; the outcome is unknown\. "
-    r"Remote or tracking refs may have changed — fetch/check before retrying\.$"
+_WRAPPER_ERROR_PATTERNS: tuple[tuple[str, re.Pattern[str], re.Pattern[str]], ...] = tuple(
+    (
+        key,
+        _compile_tr_regex(TR[key]["de"], fields, flags),
+        _compile_tr_regex(TR[key]["en"], fields, flags),
+    )
+    for key, fields, flags in _WRAPPER_ERROR_SPECS
 )
-_DE_INVALID_TARGET_SCHEME_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)://\(ungültiges Ziel\)$")
-_EN_INVALID_TARGET_SCHEME_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)://\(invalid target\)$")
-_DE_COMMIT_READ_INDEX_RE = re.compile(r"^Git-Index kann nicht gelesen werden: (.+)$", re.DOTALL)
-_EN_COMMIT_READ_INDEX_RE = re.compile(r"^cannot read Git index: (.+)$", re.DOTALL)
-_DE_COMMIT_CANNOT_LOCK_RE = re.compile(r"^(.+) kann nicht gesperrt werden: (.+)$", re.DOTALL)
-_EN_COMMIT_CANNOT_LOCK_RE = re.compile(r"^cannot lock (.+): (.+)$", re.DOTALL)
-_DE_TOPOLOGY_PATH_RE = re.compile(
-    r"^Topologie-Pfad (.+) kann nicht aufgelöst werden: (.+)$", re.DOTALL
-)
-_EN_TOPOLOGY_PATH_RE = re.compile(r"^cannot resolve topology path (.+): (.+)$", re.DOTALL)
 
 _PUB_EXCLUDES_PREFIX = "publication_excludes: "
+
+
+def _is_known_leaf_error(text: str) -> bool:
+    if text in _DE_TO_EN_ERROR or text in _EN_TO_KEY_ERROR:
+        return True
+    return any(
+        de_re.match(text) is not None or en_re.match(text) is not None
+        for _, de_re, en_re in _LEAF_ERROR_PATTERNS
+    )
 
 
 def _normalize_leaf_error(text: str) -> str:
     if text in _DE_TO_EN_ERROR:
         return _DE_TO_EN_ERROR[text]
-    match = _DE_GIT_CMD_FAILED_RE.match(text)
-    if match is not None:
-        return f"git {match.group(1)} failed (exit {match.group(2)})"
-    match = _DE_CONFIG_ERR_JSON_RE.match(text)
-    if match is not None:
-        return TR["config_err_json"]["en"].format(line=match.group(1), col=match.group(2))
-    match = _DE_CONFIG_ERR_OS_RE.match(text)
-    if match is not None:
-        return f"I/O error ({match.group(1)})"
-    match = _DE_TRANSFER_TIMEOUT_RE.match(text)
-    if match is not None:
-        return TR["transfer_timeout"]["en"].format(cmd=match.group(1), s=match.group(2))
-    match = _DE_ACTION_TIMEOUT_RE.match(text)
-    if match is not None:
-        return TR["action_timeout"]["en"].format(cmd=match.group(1), s=match.group(2))
-    match = _DE_INVALID_TARGET_SCHEME_RE.match(text)
-    if match is not None:
-        return f"{match.group(1)}://(invalid target)"
+    for key, de_re, _ in _LEAF_ERROR_PATTERNS:
+        match = de_re.match(text)
+        if match is not None:
+            return TR[key]["en"].format(**match.groupdict())
     return text
 
 
@@ -225,24 +241,10 @@ def _localize_leaf_error(canonical: str, translate: Callable[..., str]) -> str:
     key = _EN_TO_KEY_ERROR.get(canonical)
     if key is not None:
         return translate(key)
-    match = _EN_GIT_CMD_FAILED_RE.match(canonical)
-    if match is not None:
-        return translate("err_git_cmd_failed", cmd=match.group(1), code=match.group(2))
-    match = _EN_CONFIG_ERR_JSON_RE.match(canonical)
-    if match is not None:
-        return translate("config_err_json", line=match.group(1), col=match.group(2))
-    match = _EN_CONFIG_ERR_OS_RE.match(canonical)
-    if match is not None:
-        return translate("config_err_os", code=match.group(1))
-    match = _EN_TRANSFER_TIMEOUT_RE.match(canonical)
-    if match is not None:
-        return translate("transfer_timeout", cmd=match.group(1), s=match.group(2))
-    match = _EN_ACTION_TIMEOUT_RE.match(canonical)
-    if match is not None:
-        return translate("action_timeout", cmd=match.group(1), s=match.group(2))
-    match = _EN_INVALID_TARGET_SCHEME_RE.match(canonical)
-    if match is not None:
-        return translate("err_invalid_target_scheme", scheme=match.group(1))
+    for key, _, en_re in _LEAF_ERROR_PATTERNS:
+        match = en_re.match(canonical)
+        if match is not None:
+            return translate(key, **match.groupdict())
     return canonical
 
 
@@ -256,57 +258,78 @@ def _split_pub_excludes_prefix(text: str) -> tuple[str, str]:
     return _PUB_EXCLUDES_PREFIX * count, text[offset:]
 
 
+def _match_wrapper(template: str, pattern: re.Pattern[str], text: str) -> dict[str, str] | None:
+    """Zerlegt Wrapper-Fehler mit zwei Feldern und beliebigem Trenner möglichst eindeutig.
+
+    Kommt der Trenner (z.B. ': ' oder ' kann nicht aufgelöst werden: ') im Pfad
+    oder Locknamen mehrfach vor, hat ein bekanntes inneres Fehler-Muster Vorrang.
+    Bleibt die Trennstelle ohne bekanntes Leaf-Muster mehrdeutig, bleibt der
+    Originaltext unverändert.
+    """
+    if template.endswith("{err}"):
+        prefix, _, rest = template.partition("{")
+        field_name, close_brace, middle = rest.partition("}")
+        separator = middle.removesuffix("{err}")
+        if (
+            close_brace == "}"
+            and field_name != "err"
+            and separator
+            and text.startswith(prefix)
+        ):
+            body = text[len(prefix) :]
+            search_end = len(body)
+            while True:
+                idx = body.rfind(separator, 0, search_end)
+                if idx <= 0:
+                    break
+                candidate_err = body[idx + len(separator) :]
+                if candidate_err and _is_known_leaf_error(candidate_err):
+                    return {field_name: body[:idx], "err": candidate_err}
+                search_end = idx
+            if body.count(separator) > 1:
+                return None
+    match = pattern.match(text)
+    return match.groupdict() if match is not None else None
+
+
+def _parse_repo_error(text: str) -> tuple[str, str | None, dict[str, str] | None, str]:
+    """Trennt Präfix sowie erkannte Wrapper-Fehler einmalig in (prefix, key, fields, inner)."""
+    prefix, inner = _split_pub_excludes_prefix(text)
+    for key, de_re, en_re in _WRAPPER_ERROR_PATTERNS:
+        fields = _match_wrapper(TR[key]["de"], de_re, inner)
+        if fields is not None:
+            return prefix, key, fields, inner
+        fields = _match_wrapper(TR[key]["en"], en_re, inner)
+        if fields is not None:
+            return prefix, key, fields, inner
+    return prefix, None, None, inner
+
+
 def _normalize_repo_error(value: object) -> object:
     """Vereinheitlicht sprachabhängige selbst erzeugte Fehlertexte älterer und neuer Snapshots."""
     if not isinstance(value, str):
         return value
-    prefix, inner = _split_pub_excludes_prefix(value)
-    match = _DE_TOPOLOGY_PATH_RE.match(inner)
-    if match is not None:
-        err = _normalize_leaf_error(match.group(2))
-        return f"{prefix}cannot resolve topology path {match.group(1)}: {err}"
-    match = _EN_TOPOLOGY_PATH_RE.match(inner)
-    if match is not None:
-        err = _normalize_leaf_error(match.group(2))
-        return f"{prefix}cannot resolve topology path {match.group(1)}: {err}"
-    match = _DE_COMMIT_READ_INDEX_RE.match(inner)
-    if match is not None:
-        return f"{prefix}cannot read Git index: {_normalize_leaf_error(match.group(1))}"
-    match = _EN_COMMIT_READ_INDEX_RE.match(inner)
-    if match is not None:
-        return f"{prefix}cannot read Git index: {_normalize_leaf_error(match.group(1))}"
-    match = _DE_COMMIT_CANNOT_LOCK_RE.match(inner)
-    if match is not None:
-        err = _normalize_leaf_error(match.group(2))
-        return f"{prefix}cannot lock {match.group(1)}: {err}"
-    match = _EN_COMMIT_CANNOT_LOCK_RE.match(inner)
-    if match is not None:
-        err = _normalize_leaf_error(match.group(2))
-        return f"{prefix}cannot lock {match.group(1)}: {err}"
+    prefix, wrapper_key, fields, inner = _parse_repo_error(value)
+    if wrapper_key is not None and fields is not None:
+        normalized = {**fields, "err": _normalize_leaf_error(fields["err"])}
+        return prefix + TR[wrapper_key]["en"].format(**normalized)
     return f"{prefix}{_normalize_leaf_error(inner)}"
 
 
 def localize_repo_error(value: object, translate: Callable[..., str]) -> object:
     """Stellt einen erkannten selbst erzeugten Fehler in der aktiven Anzeigesprache dar."""
-    canonical = _normalize_repo_error(value)
-    if not isinstance(canonical, str):
+    if not isinstance(value, str):
         return value
-    prefix, inner = _split_pub_excludes_prefix(canonical)
-    match = _EN_TOPOLOGY_PATH_RE.match(inner)
-    if match is not None:
-        err = _localize_leaf_error(match.group(2), translate)
-        return prefix + translate("err_topology_path", path=match.group(1), err=err)
-    match = _EN_COMMIT_READ_INDEX_RE.match(inner)
-    if match is not None:
-        err = _localize_leaf_error(match.group(1), translate)
-        return prefix + translate("err_commit_read_index", err=err)
-    match = _EN_COMMIT_CANNOT_LOCK_RE.match(inner)
-    if match is not None:
-        err = _localize_leaf_error(match.group(2), translate)
-        return prefix + translate("err_commit_cannot_lock", name=match.group(1), err=err)
-    localized = _localize_leaf_error(inner, translate)
-    if localized != inner or canonical != value:
-        return f"{prefix}{localized}"
+    prefix, wrapper_key, fields, inner = _parse_repo_error(value)
+    if wrapper_key is not None and fields is not None:
+        canonical_err = _normalize_leaf_error(fields["err"])
+        localized_err = _localize_leaf_error(canonical_err, translate)
+        localized = {**fields, "err": localized_err}
+        return prefix + translate(wrapper_key, **localized)
+    canonical_inner = _normalize_leaf_error(inner)
+    localized_inner = _localize_leaf_error(canonical_inner, translate)
+    if localized_inner != canonical_inner or canonical_inner != inner:
+        return f"{prefix}{localized_inner}"
     return value
 
 
