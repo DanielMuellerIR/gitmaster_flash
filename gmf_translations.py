@@ -1599,7 +1599,7 @@ TR = {
     "config_err_os": {"en": "I/O error ({code})", "de": "Ein-/Ausgabefehler ({code})"},
     "config_apps_invalid": {
         "en": 'must map keys to objects with string "name"/"path" fields',
-        "de": 'muss Tasten auf Objekte mit Textfeldern „name“/„path“ abbilden',
+        "de": "muss Tasten auf Objekte mit Textfeldern „name“/„path“ abbilden",
     },
     # Vergleichsfelder & Remote-Zustände (Anzeige in diff_repo_field)
     "diff_field_error": {"en": "error", "de": "Fehler"},
