@@ -147,7 +147,7 @@ remotes and relevant action keys. `Sync ✔` and `G pending` can coexist: privat
 synced, with publication to GitHub still outstanding. That receives the `G` mark
 and counts as needing attention. `I` explains both states in full. Action keys
 never replace a safety check or confirmation. Key hints become shorter below
-100 columns; below 65 columns they show common actions and `H` for full help.
+100 columns; below 65 columns they show common actions and `H` for the Git action guide.
 
 GitHub content and history have separate indicators:
 

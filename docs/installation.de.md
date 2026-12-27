@@ -53,8 +53,8 @@ Für jede geänderte Startdatei legt der Installer eine datierte
 Pfade haben.
 
 Der Installer liest Startdateien, ohne deren Befehle auszuführen. Er bricht bei
-einer fremden Registrierung, einem widersprüchlichen Wrapper oder einer nicht
-belegten Einfügeposition ab. Hängt die Registrierung von dynamisch geladenen
+einem Alias für `gmf`, einer fremden Registrierung, einem widersprüchlichen
+Wrapper oder einer nicht belegten Einfügeposition ab. Hängt die Registrierung von dynamisch geladenen
 Dateien ab, lässt sie sich in einer neuen Shell mit `gmf --version` prüfen.
 Vor dem Bearbeiten die Meldung und die bezeichnete Datei prüfen. Nach dem
 Verschieben eines Checkouts eine direkte Zsh-Source-Zeile auf den neuen Pfad

@@ -8,7 +8,7 @@
 
 A terminal overview of the Git repositories below a directory. Review local
 changes, stashes, branches and remote status in one list, then inspect or act on
-the selected repository. Gitmaster Flash uses the Python standard library and Git.
+the selected repository. It uses Git and the Python standard library.
 
 ![Compact repository list with the command log underneath](docs/compact.svg)
 
@@ -60,7 +60,8 @@ for their conditions and what a fetch updates.
 
 ## Keys
 
-The footer shows common shortcuts. `H` lists all actions. Letter keys work in either case.
+The footer shows common shortcuts. `H` opens the Git action guide and
+command log. Letter keys work in either case.
 
 | Key | Action |
 |---|---|
@@ -99,7 +100,9 @@ gmf --compare before.json after.json
 ```
 
 Local scans and reports can run without curses interaction. SSH comparisons
-stream the program to the other host, where it needs Python and Git.
+send the program to the other host, where it needs Python and Git. The
+comparison reads repository status from that host. Snapshots can include
+local paths, branch names and remote names.
 The [CLI guide](docs/cli.md) covers flags, exit codes, file diffs and stashes.
 The [JSON format](docs/json-format.md) describes snapshots and findings.
 
@@ -116,4 +119,6 @@ A nod to Grandmaster Flash and the quick cuts between records.
 
 ## License
 
-[WTFPL](LICENSE).
+Gitmaster Flash uses the [WTFPL](LICENSE). The source archive includes
+its own code, tests and documentation. Git, Python and curses come from
+the system.

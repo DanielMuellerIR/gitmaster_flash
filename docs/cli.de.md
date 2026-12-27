@@ -58,11 +58,16 @@ schlicht, ein fälliger Push ist dort also unsichtbar. Dasselbe gilt für Branch
 gerade nicht ausgecheckt sind.
 
 ```sh
-gmf --diff meinmac            # ~/git hier gegen ~/git auf meinmac
-gmf --diff meinmac --json     # maschinenlesbar
-gmf --diff meinmac:~/code     # anderes Verzeichnis drüben
-gmf --diff meinmac --fetch    # vorher die ↑/↓-Zahlen auffrischen
+gmf ~/git --diff meinmac         # ~/git hier gegen ~/git auf meinmac
+gmf ~/git --diff meinmac --json  # maschinenlesbar
+gmf ~/git --diff meinmac:~/code  # anderes Verzeichnis drüben
+gmf ~/git --diff meinmac --fetch # vorher die Tracking-Refs aktualisieren
 ```
+
+Ohne lokalen Pfad scannt gmf das aktuelle Verzeichnis. Ohne Pfad hinter dem
+Hostnamen verwendet es auf dem anderen Rechner denselben relativen Pfad
+unterhalb des Home-Verzeichnisses. Liegt die lokale Scan-Wurzel außerhalb
+des Home-Verzeichnisses, übernimmt es stattdessen ihren absoluten Pfad.
 
 Ausgegeben werden **nur die Unterschiede**, getrennt in Klassen — diese Trennung
 ist der Punkt, ein Report der alles meldet wird ignoriert:
@@ -80,9 +85,8 @@ nur auf meinmac: experiment
 Remote-Sicherheitsklassen (einschließlich der Frage, ob Fetch-/Push-URLs ohne
 offengelegte Zugangsdaten ausführbar sind) und zugangsdatenfreie Ziel-Fingerprints.
 Die eingetragene URL eines Remotes wird nie als solche serialisiert, nur ihr
-Fingerprint. Zugangsdaten gelangen überhaupt nicht ins JSON: Eine zitierte
-Git-Fehlerzeile behält als Beleg die Zieladresse (Host und Repo-Pfad), ihr
-Benutzerteil sowie Query und Fragment werden vorher entfernt.
+Fingerprint. Bei erkannten Remote-Adressen in Git-Fehlerzeilen entfernt gmf Benutzerteil,
+Query und Fragment. Host und Repo-Pfad können im Fehlertext stehen.
 `DRIFT` = sollte gleich sein, ist es nicht
 (Handlungsbedarf). `SYNC` = beide
 Rechner sind sich einig, stehen aber gemeinsam vor/hinter dem Sync-Remote — im
@@ -93,10 +97,10 @@ sind sich die Rechner untereinander einig — „beide Rechner identisch" allein
 garantiert also keinen Exit 0 mehr). Bei Exit **2** kam kein Vergleich zustande,
 etwa weil eine Suche scheiterte oder der andere Rechner nicht erreichbar war.
 
-**Voraussetzung:** `ssh HOST` muss funktionieren — mehr nicht. gitmaster_flash muss auf
-dem anderen Rechner **nicht** installiert sein: der Programmcode geht per stdin rüber, drüben
-braucht es nur `python3` und `git`. Nebeneffekt: beide Seiten laufen immer in exakt
-derselben Fassung, Versionsdrift ist ausgeschlossen. Funktioniert auch gegen Linux.
+gmf startet SSH mit `BatchMode=yes` und `ConnectTimeout=10`. Die Anmeldung
+muss ohne Rückfragen funktionieren. Auf beiden Rechnern müssen Python ab 3.9
+und Git ab 2.36 verfügbar sein. gmf überträgt seinen Quellcode per
+Standardeingabe und führt ihn auf der Gegenseite aus.
 
 Beim gleichen ausgecheckten Branch vergleicht gmf auch die vollständigen
 Commit-IDs. Gleiche Voraus-/Zurück-Zahlen können verschiedene Commits beschreiben;

@@ -162,7 +162,7 @@ gleichzeitig gelten: privat synchronisiert, aber noch nicht auf GitHub.
 Das erhält die Marke `G` und zählt als Handlungsbedarf. `I` erklärt beide
 Zustände ausführlich. Aktionskürzel ersetzen keine Prüfung oder Freigabe.
 Bei weniger als 100 Spalten werden die Tastenhinweise kürzer, unter 65 Spalten
-zeigen sie die häufigsten Aktionen und `H` für die vollständige Hilfe.
+zeigen sie die häufigsten Aktionen und `H` für die Hilfe zu Git-Aktionen.
 
 GitHub-Inhalt und Historie haben getrennte Anzeigen:
 
