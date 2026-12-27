@@ -55,11 +55,15 @@ simply doesn't have it, so a pending push is invisible there. Same for branches 
 don't currently have checked out.
 
 ```sh
-gmf --diff buildbox            # compare ~/git here with ~/git on buildbox
-gmf --diff buildbox --json     # machine-readable
-gmf --diff buildbox:~/code     # different directory on the other side
-gmf --diff buildbox --fetch    # refresh ahead/behind counts first
+gmf ~/git --diff buildbox         # compare ~/git here with ~/git on buildbox
+gmf ~/git --diff buildbox --json  # machine-readable
+gmf ~/git --diff buildbox:~/code  # different directory on the other side
+gmf ~/git --diff buildbox --fetch # update the tracking refs first
 ```
+
+With no local path, gmf scans the current directory. With no path after the
+hostname, gmf uses the same path relative to the remote home directory. If
+the local root is outside your home directory, it uses the absolute path.
 
 It prints **only the differences**, split into classes — that split is the point,
 a report that lists everything gets ignored:
@@ -75,11 +79,9 @@ only on buildbox: experiment
 
 `DRIFT` also covers errors, conflicts, stashes, branch availability, remote safety
 classification (including whether fetch/push URLs are executable without exposing
-credentials) and credential-free endpoint fingerprints. A remote's configured URL
-is never serialized as such — only its fingerprint. Credentials never enter JSON
-at all: a quoted Git error line keeps the target address (host and repository
-path) as evidence, but its user info, query and fragment are removed before it
-gets there. `DRIFT` = should be identical but isn't (worth
+credentials) and credential-free endpoint fingerprints. Snapshots store the fingerprint of a configured URL. For recognized remote
+addresses in Git errors, gmf removes user info, query and fragment. The error
+text can still contain the host and repository path. `DRIFT` = should be identical but isn't (worth
 acting on). `SYNC` = both machines agree, but together they sit ahead/behind the
 sync remote — invisible in a pure two-machine comparison, yet usually the number
 you actually care about. `local` = explainable (different branch checked out,
@@ -89,10 +91,9 @@ with each other, so "identical machines" alone no longer guarantees exit 0).
 Exit **2** means the comparison could not run, for example because a scan
 failed on either machine or the remote machine could not be reached.
 
-**Requirements:** `ssh HOST` has to work — that's it. gitmaster_flash does **not** need
-to be installed on the other machine: the program is piped over stdin, so the remote
-only needs `python3` and `git`, and both sides always run the exact same version (no
-version drift to reason about). Works against Linux too.
+`ssh HOST` must work without interactive login. Both hosts need Python 3.9+
+and Git 2.36+. gmf sends its source code on standard input and runs that same
+code on the other host.
 
 For the same checked-out branch, gmf also compares the full commit IDs. Equal
 ahead/behind counts can describe different commits; those are reported as `DRIFT`,

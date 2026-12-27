@@ -5,6 +5,14 @@
 Diese Datei fasst ausgewählte Änderungen nach Version zusammen. Der vollständige
 Verlauf steht im Git-Log.
 
+## Seit 0.34.6
+
+- Die Remote-Prüfung behandelt ungültige Hosts, Ports und URL-Formate einheitlich.
+- Ein abgebrochener Hintergrund-Fetch wartet nur begrenzt auf die Ausgaben
+  seiner Git-Unterprozesse.
+- Der Installer erkennt Alias-Definitionen in weiteren Schreibweisen und
+  hält bei einer mehrdeutigen Registrierung an.
+
 ## [0.34.6]
 
 - Die Kommandozeilenhilfe (`--help`) von Hauptprogramm und Installer richtet sich

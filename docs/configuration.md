@@ -19,17 +19,12 @@ timeout of `abc` never reaches the file, and a skipped folder must be a *name*,
 because the scan compares it against single path segments and an entry like
 `a/b` could never match.
 
-Two groups stay in the file on purpose, and the view shows them read-only with
-that note:
+The interface displays these settings as read-only. Edit them in the
+configuration file.
 
-- `sync_remote_names` / `sync_remote_hosts` decide which remote counts as your
-  private sync remote — and therefore where `P` pushes. Changing a push target
-  does not belong behind one keystroke in a list you are scrolling through.
-- `apps` holds program paths that gmf starts with `open -a`. A path typed into a
-  one-line field is not a path anyone has verified.
-
-Showing them read-only beats hiding them: a setting you cannot find is worse
-than one you have to edit in a file.
+- `sync_remote_names` and `sync_remote_hosts` determine the destination for `P`.
+- `apps` sets the application shortcuts and program paths.
+- `publication_excludes` lists paths to omit from GitHub content comparisons.
 
 ## Configuration file
 

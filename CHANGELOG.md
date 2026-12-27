@@ -5,6 +5,14 @@
 This file records selected changes by version. For the full history, see the
 Git log.
 
+## Since 0.34.6
+
+- Remote checks handle invalid hosts, ports and URL formats consistently.
+- Cancelling a background fetch limits the wait for output from its Git
+  subprocesses.
+- The installer recognizes more ways to define aliases and stops when the
+  shell registration is ambiguous.
+
 ## [0.34.6]
 
 - Command-line help (`--help`) and installer help now follow the active UI

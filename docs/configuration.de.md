@@ -19,19 +19,13 @@ geprüft — ein Timeout `abc` erreicht die Datei nie, und ein übersprungener O
 muss ein *Name* sein, weil der Scan ihn mit einzelnen Pfadsegmenten vergleicht
 und ein Eintrag wie `a/b` deshalb nie zutreffen könnte.
 
-Zwei Gruppen bleiben bewusst der Datei vorbehalten; die Ansicht zeigt sie
-schreibgeschützt mit genau diesem Hinweis:
+Die Oberfläche zeigt folgende Einstellungen schreibgeschützt an. Änderungen
+daran erfolgen in der Konfigurationsdatei.
 
-- `sync_remote_names` / `sync_remote_hosts` entscheiden, welches Remote als
-  privater Sync-Remote gilt — und damit, wohin `P` pusht. Eine Zieländerung
-  gehört nicht hinter einen Tastendruck in einer Liste, durch die man gerade
-  scrollt.
-- `apps` enthält Programmpfade, die gmf mit `open -a` startet. Ein Pfad, den man
-  in eine einzeilige Eingabe tippt, ist kein Pfad, den jemand geprüft hat.
-
-Sie schreibgeschützt zu zeigen ist besser als sie zu verstecken: Eine
-Einstellung, die man nicht findet, ist schlimmer als eine, die man in der Datei
-ändern muss.
+- `sync_remote_names` und `sync_remote_hosts` bestimmen das Ziel für `P`.
+- `apps` legt die App-Kürzel und Programmpfade fest.
+- `publication_excludes` legt fest, welche Pfade beim GitHub-Inhaltsvergleich
+  ausgeblendet werden.
 
 ## Konfigurationsdatei
 

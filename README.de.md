@@ -63,7 +63,8 @@ Auswirkungen eines Fetchs.
 
 ## Bedienung
 
-Die Fußzeile zeigt häufige Kürzel. `H` listet alle Aktionen auf. Buchstabentasten funktionieren in Groß- und Kleinschreibung.
+Die Fußzeile zeigt häufige Kürzel. `H` öffnet die Hilfe zu Git-Aktionen und
+das Befehlsprotokoll. Buchstabentasten funktionieren in Groß- und Kleinschreibung.
 
 | Taste | Aktion |
 |---|---|
@@ -103,7 +104,8 @@ gmf --compare before.json after.json
 
 Lokale Scans und Berichte können ohne curses-Oberfläche laufen. Ein
 SSH-Vergleich überträgt den Programmcode an den anderen Rechner, der dafür
-Python und Git braucht. Der [CLI-Leitfaden](docs/cli.de.md) beschreibt
+Python und Git braucht, und liest den Repo-Zustand von dort zurück. Snapshots
+können lokale Pfade sowie Namen von Branches und Remotes enthalten. Der [CLI-Leitfaden](docs/cli.de.md) beschreibt
 Schalter, Exit-Codes, Datei-Diffs und Stashes.
 Das [JSON-Format](docs/json-format.de.md) dokumentiert Snapshots und Befunde.
 
@@ -120,4 +122,6 @@ Eine Anspielung auf Grandmaster Flash und seine schnellen Wechsel zwischen Schal
 
 ## Lizenz
 
-[WTFPL](LICENSE).
+Gitmaster Flash steht unter der [WTFPL](LICENSE). Das Quellarchiv enthält
+eigenen Code, Tests und Dokumentation. Git, Python und curses kommen vom
+System.
