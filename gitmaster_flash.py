@@ -127,6 +127,7 @@ MAX_SNAPSHOT_DEPTH = 128
 LOCAL_SCAN_WORKERS = 12
 FETCH_SCAN_WORKERS = 8
 
+
 def _default_config_path() -> Path | None:
     try:
         return Path.home() / ".config" / "gitmaster_flash" / "config.json"
@@ -1368,9 +1369,7 @@ def fetch_remote_safely(
 
     args = approved_fetch_args(remote, branch, source_oid)
     if args is None:
-        return subprocess.CompletedProcess(
-            ["git", "fetch"], 128, "", t("err_fetch_unsafe_config")
-        )
+        return subprocess.CompletedProcess(["git", "fetch"], 128, "", t("err_fetch_unsafe_config"))
     fetched = run_git_logged(repo, *args, timeout=timeout, env=TRANSFER_OBJECT_ENV)
     if fetched.returncode != 0:
         return fetched
@@ -3869,12 +3868,7 @@ def _parse_remote_address(raw: str) -> _RemoteAddress:
         raise ValueError("ambiguous SCP remote user")
     if "@" in hostpart:
         user, _, host_spec = hostpart.partition("@")
-        if (
-            not user
-            or ":" in user
-            or user.startswith("-")
-            or any(char.isspace() for char in user)
-        ):
+        if not user or ":" in user or user.startswith("-") or any(char.isspace() for char in user):
             raise ValueError("invalid SCP remote user")
     else:
         user, host_spec = "", hostpart
@@ -7551,9 +7545,7 @@ def parse_snapshot_json(text: str):
         result = {}
         for key, value in pairs:
             if key in result:
-                raise _SnapshotValidationError(
-                    t("snapshot_duplicate_key", name=terminal_text(key))
-                )
+                raise _SnapshotValidationError(t("snapshot_duplicate_key", name=terminal_text(key)))
             result[key] = value
         return result
 

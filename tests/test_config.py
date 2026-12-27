@@ -489,6 +489,7 @@ class LocalizedCliAndConfigWarningTests(unittest.TestCase):
                 (ValueError("int limit"), "ungültiger JSON-Wert"),
                 (RecursionError("depth"), "JSON zu tief verschachtelt"),
             ):
+
                 def _failing_loads(text, *args, _exc=exc, **kwargs):
                     if text == "HOSTILE":
                         raise _exc
@@ -609,9 +610,7 @@ class LocalizedCliAndConfigWarningTests(unittest.TestCase):
         }
         with mock.patch.object(gmf_module, "UI_LANG", "de"):
             findings = gmf_module.diff_findings(here, there, "hier", "pc")
-        by_field = {
-            (f["repo"], f["field"]): f for f in findings if f["type"] == "repo_field"
-        }
+        by_field = {(f["repo"], f["field"]): f for f in findings if f["type"] == "repo_field"}
         self.assertNotIn(("a", "error"), by_field)
         self.assertNotIn(("b", "error"), by_field)
         self.assertIn("Konflikte", by_field[("a", "conflicts")]["message"])
@@ -760,9 +759,7 @@ class LocalizedCliAndConfigWarningTests(unittest.TestCase):
                 cmp_mod.localize_repo_error(lock_colon_de, gmf_module.t), lock_colon_de
             )
         self.assertEqual(cmp_mod._normalize_repo_error(lock_colon_de), lock_colon_en)
-        self.assertEqual(
-            cmp_mod._normalize_repo_error(topo_de_sep_in_path), topo_de_sep_in_path_en
-        )
+        self.assertEqual(cmp_mod._normalize_repo_error(topo_de_sep_in_path), topo_de_sep_in_path_en)
 
         # Abschließende Zeilenumbrüche dürfen nicht asymmetrisch in DE verschluckt werden.
         trailing_de = "git status fehlgeschlagen (Exit 128)\n"
@@ -1056,9 +1053,7 @@ class LocalizedCliAndConfigWarningTests(unittest.TestCase):
                 )
             self.assertEqual(remotes[0].content_error, "Zugriff verweigert")
 
-            st_sub = RepoStatus(
-                path=Path(self.tmp.name), rel="r", branch="main", head_oid="1" * 40
-            )
+            st_sub = RepoStatus(path=Path(self.tmp.name), rel="r", branch="main", head_oid="1" * 40)
             with (
                 mock.patch.object(
                     gmf_module,
