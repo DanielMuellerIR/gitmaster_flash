@@ -270,12 +270,7 @@ def _match_wrapper(template: str, pattern: re.Pattern[str], text: str) -> dict[s
         prefix, _, rest = template.partition("{")
         field_name, close_brace, middle = rest.partition("}")
         separator = middle.removesuffix("{err}")
-        if (
-            close_brace == "}"
-            and field_name != "err"
-            and separator
-            and text.startswith(prefix)
-        ):
+        if close_brace == "}" and field_name != "err" and separator and text.startswith(prefix):
             body = text[len(prefix) :]
             separators = body.count(separator)
             # Jede mögliche Trennstelle prüft den restlichen Text erneut.

@@ -1134,7 +1134,10 @@ class RemoteSecurityTests(unittest.TestCase):
             ("git@[example.invalid]:org/repo.git", "git@example.invalid:org/repo.git"),
             ("[git@example.invalid]:org/repo.git", "git@example.invalid:org/repo.git"),
             ("[git@github.com:22]:org/repo.git", "git@[github.com:22]:org/repo.git"),
-            ("[git@example.invalid:2222]:/org/repo.git", "ssh://git@example.invalid:2222/org/repo.git"),
+            (
+                "[git@example.invalid:2222]:/org/repo.git",
+                "ssh://git@example.invalid:2222/org/repo.git",
+            ),
             ("[example.invalid]:repo.git", "example.invalid:repo.git"),
             ("git@[2001:db8::1]:/org/repo.git", "ssh://git@[2001:db8::1]/org/repo.git"),
             ("[git@2001:db8::1]:/org/repo.git", "ssh://git@[2001:db8::1]/org/repo.git"),
@@ -1221,7 +1224,9 @@ class RemoteSecurityTests(unittest.TestCase):
                 for args, port in (([], 2222), (["-p", "22"], 22)):
                     result = subprocess.run(
                         ["ssh", "-G", "-F", str(config), *args, f"git@{host}"],
-                        check=True, capture_output=True, text=True,
+                        check=True,
+                        capture_output=True,
+                        text=True,
                     )
                     self.assertIn(f"port {port}", result.stdout.splitlines())
             for fetch, push in (
@@ -1232,7 +1237,9 @@ class RemoteSecurityTests(unittest.TestCase):
                 (f"git@{host}:org/repo.git", f"https://{host}/org/repo.git"),
             ):
                 with self.subTest(fetch=fetch, push=push):
-                    self.assertNotEqual(canonical_remote_target(fetch), canonical_remote_target(push))
+                    self.assertNotEqual(
+                        canonical_remote_target(fetch), canonical_remote_target(push)
+                    )
                     git(repo, "config", "remote.origin.url", fetch)
                     git(repo, "config", "remote.origin.pushurl", push)
                     remote = gmf_module.read_remote_configs(repo, DEFAULT_CONFIG)["origin"]

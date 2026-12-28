@@ -3643,9 +3643,7 @@ def log_command(
     return line
 
 
-def log_cancelled(
-    repo: Path, args: tuple[str, ...] | list[str], *, started: bool = False
-) -> str:
+def log_cancelled(repo: Path, args: tuple[str, ...] | list[str], *, started: bool = False) -> str:
     """Einen Abbruch mit dem tatsächlichen Ausführungszustand vermerken."""
     status = t("cmdlog_stopped" if started else "cmdlog_cancelled")
     line = f"⊘ {repo.name}: {format_git_command(args)}   ({status})"
