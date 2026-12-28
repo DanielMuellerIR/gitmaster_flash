@@ -30,9 +30,11 @@ beschreibt Auswahl, Konflikte und den Zustand nach einer teilweisen Ausführung.
 fetcht zuerst, verlangt einen sauberen Arbeitsbaum und blockiert Rückstand oder
 divergente History. Fetch- und Push-URL müssen genau dasselbe zugangsdatenfreie
 Host-/Repo-Ziel bezeichnen; mehrere oder abweichende Push-URLs werden gesperrt.
-Der bei Hosting-Diensten übliche Mix — Fetch per HTTPS, Push per SSH über den
-virtuellen Benutzer `git` — gilt dabei als dasselbe Ziel:
-`git@host:org/repo` und `https://host/org/repo` meinen dasselbe Repo.
+Bei GitHub gelten `git@github.com:org/repo` und `https://github.com/org/repo`
+als dasselbe Repository. Ein expliziter SSH-Port gehört auch bei Port 22 zur
+Zielidentität, weil die SSH-Konfiguration bei fehlender Portangabe einen anderen
+Port vorgeben kann. Auf regulären SSH-Servern unterscheidet Git absolute Pfade
+von Pfaden relativ zum Home-Verzeichnis des Kontos.
 Unmittelbar vor der bestätigten Mutation werden Branch, HEAD, Index, Arbeitsbaum,
 Remote-Identität und Ziel-OID nochmals geprüft. Push überträgt die freigegebene Commit-OID mit
 einem expliziten Refspec. Eine exakte Ziel-OID-Lease verhindert, dass eine

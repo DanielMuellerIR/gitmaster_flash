@@ -1133,12 +1133,11 @@ class RemoteSecurityTests(unittest.TestCase):
         examples = (
             ("git@[example.invalid]:org/repo.git", "git@example.invalid:org/repo.git"),
             ("[git@example.invalid]:org/repo.git", "git@example.invalid:org/repo.git"),
-            ("[git@github.com:22]:org/repo.git", "git@github.com:org/repo.git"),
-            ("git@[github.com:22]:org/repo.git", "git@github.com:org/repo.git"),
-            ("[git@github.com:2222]:org/repo.git", "ssh://git@github.com:2222/org/repo.git"),
+            ("[git@github.com:22]:org/repo.git", "git@[github.com:22]:org/repo.git"),
+            ("[git@example.invalid:2222]:/org/repo.git", "ssh://git@example.invalid:2222/org/repo.git"),
             ("[example.invalid]:repo.git", "example.invalid:repo.git"),
-            ("git@[2001:db8::1]:org/repo.git", "ssh://git@[2001:db8::1]/org/repo.git"),
-            ("[git@2001:db8::1]:org/repo.git", "ssh://git@[2001:db8::1]/org/repo.git"),
+            ("git@[2001:db8::1]:/org/repo.git", "ssh://git@[2001:db8::1]/org/repo.git"),
+            ("[git@2001:db8::1]:/org/repo.git", "ssh://git@[2001:db8::1]/org/repo.git"),
         )
         for spelling, equivalent in examples:
             with self.subTest(address=spelling):
@@ -1171,6 +1170,8 @@ class RemoteSecurityTests(unittest.TestCase):
             "[-oProxyCommand=id@example.com]:org/repo",
             "[user:secret@example.com]:org/repo",
             "[github.com:0]:org/repo.git",
+            "ssh://git@example.invalid:0/org/repo.git",
+            "git+ssh://git@example.invalid:0/org/repo.git",
             "[github.com:65536]:org/repo.git",
             "[github.com:abc]:org/repo.git",
             "[github.com:]:org/repo.git",
@@ -1199,35 +1200,43 @@ class RemoteSecurityTests(unittest.TestCase):
         self.assertEqual(a.host, "example.com")
         self.assertNotIn("secret", a.fingerprint)
 
-    def test_the_default_port_falls_away_in_every_spelling(self):
-        """Der Standardport hing an der Rohschreibweise der Adresse.
-
-        `default_port` verglich `raw.startswith("ssh://")`, waehrend der Rest
-        der Funktion das kleingeschriebene Schema benutzt. `SSH://host:22/x`
-        galt dadurch als anderes Ziel als `ssh://host/x`, und eine voellig
-        gewoehnliche Konfiguration war ohne Not blockiert. `git+ssh`, `ssh+git`
-        und `git://` kannte die Liste ueberhaupt nicht.
-        """
-        for plain, loud in (
-            ("ssh://example.com/a/b", "SSH://example.com:22/a/b"),
+    def test_non_ssh_default_ports_are_implicit(self):
+        for plain, explicit in (
             ("https://example.com/a/b", "HTTPS://example.com:443/a/b"),
             ("http://example.com/a/b", "HTTP://example.com:80/a/b"),
-            ("git+ssh://example.com/a/b", "git+ssh://example.com:22/a/b"),
             ("git://example.com/a/b", "git://example.com:9418/a/b"),
             ("file:///tmp/a/b", "FILE:///tmp/a/b"),
         ):
-            with self.subTest(url=loud):
-                self.assertEqual(
-                    canonical_remote_target(plain).fingerprint,
-                    canonical_remote_target(loud).fingerprint,
-                )
+            with self.subTest(url=explicit):
+                self.assertEqual(canonical_remote_target(plain), canonical_remote_target(explicit))
 
-    def test_a_non_default_port_still_separates_two_targets(self):
-        """Gegenprobe: Nur der Standardport faellt weg."""
-        self.assertNotEqual(
-            canonical_remote_target("ssh://example.com/a/b").fingerprint,
-            canonical_remote_target("ssh://example.com:2222/a/b").fingerprint,
-        )
+    def test_explicit_ssh_port_and_absolute_path_must_match_for_transfer(self):
+        with tempfile.TemporaryDirectory() as work:
+            repo = Path(work)
+            git(repo, "init", "-q")
+            host = "custom-ssh.example.invalid"
+            if shutil.which("ssh"):
+                config = repo / "ssh-test.conf"
+                config.write_text(f"Host {host}\n  Port 2222\n", encoding="utf-8")
+                for args, port in (([], 2222), (["-p", "22"], 22)):
+                    result = subprocess.run(
+                        ["ssh", "-G", "-F", str(config), *args, f"git@{host}"],
+                        check=True, capture_output=True, text=True,
+                    )
+                    self.assertIn(f"port {port}", result.stdout.splitlines())
+            for fetch, push in (
+                (f"git@{host}:org/repo.git", f"git@[{host}:22]:org/repo.git"),
+                (f"ssh://{host}/a/b", f"SSH://{host}:22/a/b"),
+                (f"git+ssh://{host}/a/b", f"git+ssh://{host}:22/a/b"),
+                (f"[git@{host}:2222]:org/repo.git", f"ssh://git@{host}:2222/org/repo.git"),
+                (f"git@{host}:org/repo.git", f"https://{host}/org/repo.git"),
+            ):
+                with self.subTest(fetch=fetch, push=push):
+                    self.assertNotEqual(canonical_remote_target(fetch), canonical_remote_target(push))
+                    git(repo, "config", "remote.origin.url", fetch)
+                    git(repo, "config", "remote.origin.pushurl", push)
+                    remote = gmf_module.read_remote_configs(repo, DEFAULT_CONFIG)["origin"]
+                    self.assertFalse(remote.transfer_safe)
 
     def test_an_option_like_address_never_counts_as_argv_safe(self):
         """Eine Adresse mit fuehrendem "-" liest Git als Option."""
@@ -1302,7 +1311,7 @@ class RemoteSecurityTests(unittest.TestCase):
         self.assertEqual(target.repo_id, "/example/demo")
 
     def test_scp_git_user_matches_the_https_form_of_the_same_repo(self):
-        """Fetch per HTTPS, Push per SSH — der Standardfall bei GitHub & Co.
+        """Fetch per HTTPS, Push per SSH — der Standardfall bei GitHub
 
         Der virtuelle SSH-Benutzer "git" hat kein privates Home-Verzeichnis:
         sein SCP-Pfad ist derselbe Namensraum wie der HTTPS-Pfad. Vorher galten
@@ -1317,7 +1326,7 @@ class RemoteSecurityTests(unittest.TestCase):
             canonical_remote_target("git@host:~/repo.git"),
             canonical_remote_target("host:/repo.git"),
         )
-        # Andere Benutzernamen bleiben home-relativ und damit eigene Ziele.
+        # Reguläre SSH-Konten haben eigene Home-Verzeichnisse.
         self.assertNotEqual(
             canonical_remote_target("alice@host:repo.git"),
             canonical_remote_target("https://host/repo.git"),

@@ -277,6 +277,11 @@ def _match_wrapper(template: str, pattern: re.Pattern[str], text: str) -> dict[s
             and text.startswith(prefix)
         ):
             body = text[len(prefix) :]
+            separators = body.count(separator)
+            # Jede mögliche Trennstelle prüft den restlichen Text erneut.
+            # Begrenzen, bevor lange Teiltexte kopiert und gehasht werden.
+            if separators > 32 or separators * len(body) > 1024 * 1024:
+                return None
             search_end = len(body)
             while True:
                 idx = body.rfind(separator, 0, search_end)
@@ -286,7 +291,7 @@ def _match_wrapper(template: str, pattern: re.Pattern[str], text: str) -> dict[s
                 if candidate_err and _is_known_leaf_error(candidate_err):
                     return {field_name: body[:idx], "err": candidate_err}
                 search_end = idx
-            if body.count(separator) > 1:
+            if separators > 1:
                 return None
     match = pattern.match(text)
     return match.groupdict() if match is not None else None

@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from gitmaster_flash import (
@@ -47,6 +48,15 @@ class DiffTests(unittest.TestCase):
     """--diff compares two machines. The split is the point: DRIFT (should be
     identical, isn't -> actionable) vs local (different branch, dirty -> explainable).
     A report that lists everything gets ignored."""
+
+    def test_long_ambiguous_error_is_compared_without_testing_every_suffix(self):
+        text = "cannot lock index.lock" + ": x" * 20_000
+        here = _side(repos=(_repo("demo", error=text),))
+        there = _side(repos=(_repo("demo", error=text + " changed"),))
+        with patch("gmf_comparison._is_known_leaf_error") as known_error:
+            self.assertEqual(diff_status(here, here, "here", "there"), [])
+            self.assertEqual(len(diff_status(here, there, "here", "there")), 1)
+        known_error.assert_not_called()
 
     def test_identical_means_no_output(self):
         s = [_repo("a", remotes=[("origin", 0, 0)])]

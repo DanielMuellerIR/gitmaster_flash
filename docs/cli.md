@@ -80,8 +80,9 @@ only on buildbox: experiment
 `DRIFT` also covers errors, conflicts, stashes, branch availability, remote safety
 classification (including whether fetch/push URLs are executable without exposing
 credentials) and credential-free endpoint fingerprints. Snapshots store the fingerprint of a configured URL. For recognized remote
-addresses in Git errors, gmf removes user info, query and fragment. The error
-text can still contain the host and repository path. `DRIFT` = should be identical but isn't (worth
+addresses in Git errors, gmf removes passwords, query strings and fragments.
+It also removes the username for non-SSH addresses. SSH usernames, hosts and
+repository paths can still appear in the error text. `DRIFT` = should be identical but isn't (worth
 acting on). `SYNC` = both machines agree, but together they sit ahead/behind the
 sync remote — invisible in a pure two-machine comparison, yet usually the number
 you actually care about. `local` = explainable (different branch checked out,

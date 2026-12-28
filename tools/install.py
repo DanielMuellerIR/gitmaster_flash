@@ -156,17 +156,31 @@ def active_lines(content: bytes, shell: str = "bash") -> bytes:
     logical: list[bytes] = []
     pending = bytearray()
     quote: bytes | None = None
+    substitutions: list[bytes | None] = []
     token_start = True
+    continuation = False
     for raw_line in content.splitlines():
         if not pending and quote is None and raw_line.lstrip().startswith(b"#"):
             continue
         escaped = False
-        if not pending and quote is None:
+        if quote is None and not continuation:
             token_start = True
         cut = len(raw_line)
         i = 0
         while i < len(raw_line):
             ch = raw_line[i : i + 1]
+            if (
+                shell != "fish"
+                and quote in (None, b'"')
+                and not escaped
+                and raw_line[i : i + 2] == b"$("
+            ):
+                # Die innere Befehlszeile hat eigene Quotes und Kommentare.
+                substitutions.append(quote)
+                quote = None
+                token_start = True
+                i += 2
+                continue
             if quote == b"'":
                 if shell == "fish" and escaped:
                     escaped = False
@@ -224,24 +238,31 @@ def active_lines(content: bytes, shell: str = "bash") -> bytes:
             if ch == b"#" and token_start:
                 cut = i
                 break
-            token_start = ch in b" \t;|&()"
+            if substitutions and ch == b")":
+                quote = substitutions.pop()
+                token_start = False
+            else:
+                if substitutions and ch == b"(":
+                    substitutions.append(None)
+                token_start = ch in b" \t;|&()"
             i += 1
         # Zeilenfortsetzungen gelten nicht in Kommentaren oder einfachen/ANSI-C-Quotes;
         # in fish ebenfalls nicht innerhalb doppelter Quotes.
-        continues = escaped and (quote is None or (quote == b'"' and shell != "fish"))
-        if continues:
+        continuation = escaped and (quote is None or (quote == b'"' and shell != "fish"))
+        if continuation:
             pending.extend(raw_line[: cut - 1])
             continue
         pending.extend(raw_line[:cut])
-        if quote in (b"'", b'"'):
-            # Mehrzeilige Quotes behalten ihren Umbruch innerhalb derselben
-            # logischen Zeile, damit gültige mehrzeilige Aliase erkennbar bleiben.
+        if quote is not None or substitutions:
+            # Quotes und Kommandoersetzungen können über mehrere Zeilen laufen.
             pending.append(10)
             continue
         logical.append(bytes(pending))
         pending.clear()
         quote = None
         token_start = True
+    if substitutions:
+        raise ValueError(g.t("linux_complex_rc"))
     if pending:
         logical.append(bytes(pending))
     return b"\n".join(logical)
@@ -251,7 +272,14 @@ STARTUP_COMMAND = (
     rb"(?:^|[;(){}&|])[ \t]*"
     rb"(?:(?:if|then|elif|else|while|until|do|!|builtin|command|noglob|nocorrect|time)[ \t]+)*"
 )
-_ALIAS_COMMAND_RE = re.compile(STARTUP_COMMAND + rb"alias(?=[ \t])", re.MULTILINE)
+_ASSIGNMENT_WORD = (
+    rb"[A-Za-z_][A-Za-z0-9_]*\+?="
+    rb"""(?:[^ \t\n;|&()'"\\]|\\[^\n]|'[^']*'|"(?:[^"\\]|\\.)*")*[ \t]+"""
+)
+_ALIAS_COMMAND_RE = re.compile(
+    STARTUP_COMMAND + rb"(?:" + _ASSIGNMENT_WORD + rb")*(?P<command>[A-Za-z'\"\\]+)(?=[ \t])",
+    re.MULTILINE,
+)
 
 
 def check_definitions(content: bytes) -> None:
@@ -294,8 +322,17 @@ def _parse_alias_words(content: bytes, pos: int, shell: str) -> tuple[list[str],
                 # nicht ausgewertet; konservativ als Konflikt behandeln.
                 raise ValueError(g.t("linux_registration_conflict"))
             if ch == b"$" and content[pos + 1 : pos + 2] == b"'":
-                # ANSI-C-Quoting ($'...') kann Escapes wie $'\x67mf' enthalten.
-                raise ValueError(g.t("linux_registration_conflict"))
+                # Ein statisch erkennbarer Aliasname steht bereits links vom =.
+                # Den ANSI-C-Wert überspringen, ohne Escapes auswerten zu müssen.
+                if not re.match(rb"[A-Za-z0-9_.-]+=", word):
+                    raise ValueError(g.t("linux_registration_conflict"))
+                pos += 2
+                while pos < length and content[pos : pos + 1] != b"'":
+                    pos += 2 if content[pos : pos + 1] == b"\\" else 1
+                if pos >= length:
+                    raise ValueError(g.t("linux_registration_conflict"))
+                pos += 1
+                continue
             if ch == b"'":
                 pos += 1
                 closed = False
@@ -364,7 +401,14 @@ def check_alias_definitions(content: bytes, shell: str) -> None:
         alias = _ALIAS_COMMAND_RE.search(content, cursor)
         if alias is None:
             break
-        words, cursor = _parse_alias_words(content, alias.end(), shell)
+        cursor = alias.end()
+        candidate = alias["command"]
+        if candidate.translate(None, b"'\"\\") != b"alias":
+            continue
+        command, _ = _parse_alias_words(candidate, 0, shell)
+        if command != ["alias"]:
+            continue
+        words, cursor = _parse_alias_words(content, cursor, shell)
         positional: list[str] = []
         options_done = False
         for word in words:

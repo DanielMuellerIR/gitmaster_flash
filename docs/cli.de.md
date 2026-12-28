@@ -85,8 +85,9 @@ nur auf meinmac: experiment
 Remote-Sicherheitsklassen (einschließlich der Frage, ob Fetch-/Push-URLs ohne
 offengelegte Zugangsdaten ausführbar sind) und zugangsdatenfreie Ziel-Fingerprints.
 Die eingetragene URL eines Remotes wird nie als solche serialisiert, nur ihr
-Fingerprint. Bei erkannten Remote-Adressen in Git-Fehlerzeilen entfernt gmf Benutzerteil,
-Query und Fragment. Host und Repo-Pfad können im Fehlertext stehen.
+Fingerprint. Bei erkannten Remote-Adressen in Git-Fehlerzeilen entfernt gmf
+Passwörter, Query und Fragment. Bei Adressen ohne SSH entfernt gmf auch den
+Benutzernamen. SSH-Benutzernamen, Hosts und Repo-Pfade können im Fehlertext stehen.
 `DRIFT` = sollte gleich sein, ist es nicht
 (Handlungsbedarf). `SYNC` = beide
 Rechner sind sich einig, stehen aber gemeinsam vor/hinter dem Sync-Remote — im

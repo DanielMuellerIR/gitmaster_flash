@@ -206,7 +206,10 @@ class ScopedCancellationTests(unittest.TestCase):
                     timeout=35,
                 )
 
-            results[key] = owner.call(call)
+            try:
+                results[key] = owner.call(call)
+            except gmf.GitCancelled as cancelled:
+                results[key] = cancelled
 
         background = threading.Thread(target=run, args=("scan", scope))
         foreground = threading.Thread(target=run, args=("foreground", foreground_scope))
@@ -230,6 +233,7 @@ class ScopedCancellationTests(unittest.TestCase):
         scope.cancel()
         background.join(5)
         self.assertFalse(background.is_alive())
+        self.assertIsInstance(results["scan"], gmf.GitCancelled)
         self.assertIsNone(outside.poll(), "unabhängige Aktion wurde beendet")
         with self.assertRaises(gmf.GitCancelled), patch.object(gmf.subprocess, "Popen") as popen:
             scope.call(gmf.run_git, Path("."), "status")
@@ -242,6 +246,7 @@ class ScopedCancellationTests(unittest.TestCase):
         foreground_scope.cancel()
         foreground.join(5)
         self.assertFalse(foreground.is_alive())
+        self.assertIsInstance(results["foreground"], gmf.GitCancelled)
         self.assertFalse(scope.processes)
         self.assertFalse(foreground_scope.processes)
 

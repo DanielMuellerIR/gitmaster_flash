@@ -5,8 +5,14 @@
 This file records selected changes by version. For the full history, see the
 Git log.
 
-## Since 0.34.6
+## [0.34.7]
 
+- Remote checks preserve explicit SSH ports and distinguish absolute paths from
+  paths in an SSH account's home directory.
+- The installer detects quoted alias commands and assignments before them. It
+  accepts ANSI-C quoting in the values of unrelated aliases.
+- Snapshot comparisons bound the work spent interpreting ambiguous errors.
+- Cancelling a running Git command records the cancellation in the command log.
 - Remote checks handle invalid hosts, ports and URL formats consistently.
 - Cancelling a background fetch limits the wait for output from its Git
   subprocesses.

@@ -964,11 +964,16 @@ class GitCancelTests(unittest.TestCase):
     def test_a_running_call_is_killed_and_its_whole_group_with_it(self):
         # Ein Kommando, das selbst ein langlebiges Enkelkind in derselben Gruppe
         # startet — genau die Konstellation git + ssh.
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        pid_file = Path(work.name) / "child.pid"
         script = (
+            "from pathlib import Path\n"
             "import subprocess, sys, time\n"
             "child = subprocess.Popen(['/bin/sleep', '60'])\n"
-            "sys.stdout.write(str(child.pid) + chr(10))\n"
-            "sys.stdout.flush()\n"
+            "temporary = Path(sys.argv[1] + '.tmp')\n"
+            "temporary.write_text(str(child.pid))\n"
+            "temporary.rename(sys.argv[1])\n"
             "time.sleep(60)\n"
         )
         started = threading.Event()
@@ -979,7 +984,7 @@ class GitCancelTests(unittest.TestCase):
             try:
                 result["run"] = self.scope.call(
                     gmf_module._run_process_group,
-                    [sys.executable, "-c", script],
+                    [sys.executable, "-c", script, str(pid_file)],
                     stdin=subprocess.DEVNULL,
                     timeout=60,
                 )
@@ -991,26 +996,26 @@ class GitCancelTests(unittest.TestCase):
         started.wait(5)
         # Warten, bis der Prozess wirklich registriert ist.
         deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and not self.scope.processes:
+        while time.monotonic() < deadline and not pid_file.exists():
             time.sleep(0.02)
-        self.assertTrue(self.scope.processes, "Prozess wurde nie registriert")
+        self.assertTrue(pid_file.exists(), "Das Enkelkind wurde nicht gestartet")
 
         self.scope.cancel()
         worker.join(timeout=10)
         self.assertFalse(worker.is_alive(), "Der Aufruf haengt trotz Abbruch")
-        # Das Enkelkind darf den Abbruch nicht ueberleben.
-        grandchild = int((result.get("run").stdout if result.get("run") else "0").strip() or 0)
-        if grandchild:
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
-                try:
-                    os.kill(grandchild, 0)
-                except OSError:
-                    break
-                time.sleep(0.05)
-            else:
-                os.kill(grandchild, signal.SIGKILL)
-                self.fail("Enkelkind hat den Abbruch ueberlebt")
+        self.assertIsInstance(result.get("error"), gmf_module.GitCancelled)
+        # Das Enkelkind darf den Abbruch nicht überleben.
+        grandchild = int(pid_file.read_text())
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                os.kill(grandchild, 0)
+            except OSError:
+                break
+            time.sleep(0.05)
+        else:
+            os.kill(grandchild, signal.SIGKILL)
+            self.fail("Enkelkind hat den Abbruch ueberlebt")
 
     def test_after_a_cancel_no_new_process_is_started_at_all(self):
         self.scope.cancel()
@@ -1031,6 +1036,32 @@ class GitCancelTests(unittest.TestCase):
             gmf_module._run_process_group, ["/bin/echo", "hi"], stdin=subprocess.DEVNULL, timeout=10
         )
         self.assertFalse(self.scope.processes)
+
+    def test_collected_cancel_is_logged_as_cancellation(self):
+        proc = mock.MagicMock()
+        proc.pid = 999999
+        proc.returncode = None
+
+        def communicate(timeout):
+            if not self.scope.cancelled.is_set():
+                self.scope.cancel()
+                raise subprocess.TimeoutExpired(["git", "fetch"], timeout)
+            proc.returncode = -9
+            return b"", b""
+
+        proc.communicate.side_effect = communicate
+        gmf_module.COMMAND_LOG.clear()
+        self.addCleanup(gmf_module.COMMAND_LOG.clear)
+        with (
+            mock.patch("gitmaster_flash.subprocess.Popen", return_value=proc),
+            mock.patch("gitmaster_flash._kill_process_group") as killpg,
+            self.assertRaises(gmf_module.GitCancelled) as cancelled,
+        ):
+            self.scope.call(gmf_module.run_git_logged, Path("."), "fetch", "origin")
+        self.assertTrue(cancelled.exception.started)
+        killpg.assert_called_once_with(proc)
+        self.assertIn(gmf_module.t("cmdlog_stopped"), gmf_module.COMMAND_LOG[-1])
+        self.assertNotIn("Exit -9", gmf_module.COMMAND_LOG[-1])
 
     def test_cancelled_cleanup_timeout_collects_only_once_and_raises_cancelled(self):
         class HangingPipePopen:

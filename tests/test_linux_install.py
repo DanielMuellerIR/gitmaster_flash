@@ -100,6 +100,25 @@ raise SystemExit(int(os.environ.get('GMF_TEST_RC', '0')))
         self.assertEqual(rc.read_bytes(), original)
         self.assertFalse((self.config / "gitmaster_flash/shell/gmf.bash").exists())
 
+    def test_bash_alias_after_substitution_or_assignment_is_recognized(self):
+        for content in (
+            b'x="$(printf \'%s\' " #")"; alias source=echo\n',
+            b"\\alias gmf=echo\n",
+            b"FOO=1 alias gmf=echo\n",
+            b'FOO="one two" a"li"as gmf=echo\n',
+        ):
+            with self.subTest(content=content), self.assertRaises(ValueError):
+                installer.check_bashrc(content, None)
+
+    @unittest.skipUnless(shutil.which("zsh"), "zsh fehlt")
+    def test_zsh_ansi_c_quoted_alias_values_are_allowed(self):
+        wrapper = self.home / "gmf.zsh"
+        legacy = self.home / "old-gmf.zsh"
+        definition = b"alias title=$'echo one\\ntwo'"
+        self.assertIsNone(installer.check_zshrc(definition + b"\n", wrapper, legacy))
+        with self.assertRaises(ValueError):
+            installer.check_zshrc(definition + b" gmf=echo\n", wrapper, legacy)
+
     def test_alias_values_are_not_mistaken_for_shell_definitions(self):
         rc = self.home / ".bashrc"
         original = (

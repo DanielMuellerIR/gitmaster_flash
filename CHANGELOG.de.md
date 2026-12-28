@@ -5,8 +5,14 @@
 Diese Datei fasst ausgewählte Änderungen nach Version zusammen. Der vollständige
 Verlauf steht im Git-Log.
 
-## Seit 0.34.6
+## [0.34.7]
 
+- Die Remote-Prüfung berücksichtigt explizite SSH-Ports und unterscheidet absolute
+  Pfade von Pfaden im Home-Verzeichnis des SSH-Kontos.
+- Der Installer erkennt Alias-Befehle in Anführungszeichen und nach Zuweisungen.
+  Er akzeptiert ANSI-C-Quotes in den Werten unabhängiger Aliase.
+- Der Snapshot-Vergleich begrenzt den Aufwand für mehrdeutige Fehlermeldungen.
+- Das Befehlsprotokoll kennzeichnet den Abbruch eines laufenden Git-Befehls.
 - Die Remote-Prüfung behandelt ungültige Hosts, Ports und URL-Formate einheitlich.
 - Ein abgebrochener Hintergrund-Fetch wartet nur begrenzt auf die Ausgaben
   seiner Git-Unterprozesse.

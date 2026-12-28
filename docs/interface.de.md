@@ -88,8 +88,9 @@ Seiten merken sich, wo man war.
 
 ![Fokus im Befehlsprotokoll: der Auswahlbalken steht dort, die Repo-Liste hat keinen](command-log.de.svg)
 
-Abgebrochene Dialoge erscheinen als `⊘ … (nicht ausgeführt — abgebrochen)`, damit
-das Protokoll nie etwas als gelaufen ausweist, das gar nicht lief. Zwei
+Abgebrochene Dialoge erscheinen als `⊘ … (nicht ausgeführt — abgebrochen)`.
+Ein bereits laufender Befehl erhält bei Abbruch den Zusatz
+`⊘ … (Ausführung abgebrochen)`. Zwei
 `fetch`-Zeilen sind ebenfalls kein Fehler: gmf holt einmal vor der Rückfrage und
 einmal nach der Bestätigung und handelt nur, wenn sich dazwischen nichts bewegt;
 die Fetchs verwenden getrennte Einmal-URL-Aliasse. Siehe [Übertragungsprüfungen](security.de.md).
@@ -260,7 +261,7 @@ Weil gmf für die Übersicht da ist, sagt die Kopfzeile durchgehend, was
 ausgeblendet ist:
 
 ```text
- gitmaster_flash 0.34.6 · ~/git · 3/61 Repos · Filter „api“ · 2 zu prüfen (+7 ausgeblendet)
+ gitmaster_flash 0.34.7 · ~/git · 3/61 Repos · Filter „api“ · 2 zu prüfen (+7 ausgeblendet)
 ```
 
 `3/61` ist der sichtbare Anteil, und `+7 ausgeblendet` zählt die vom Filter

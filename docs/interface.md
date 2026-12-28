@@ -83,7 +83,8 @@ commands, `Tab` returns to the list — both sides remember where you were.
 ![The focus in the command log: the selection bar sits there, the repository list has none](command-log.svg)
 
 Cancelled dialogs appear as `⊘ … (not run — cancelled)`, so the log never
-suggests something ran that did not. Two `fetch` lines are no glitch either:
+suggests something ran that did not. A running command that is interrupted
+is marked `⊘ … (execution cancelled)`. Two `fetch` lines are no glitch either:
 gmf fetches once before it asks and once after you confirm, and only acts if
 nothing moved in between (the fetches use separate one-time URL aliases). See [transfer checks](security.md).
 
@@ -237,7 +238,7 @@ Because gmf exists to give you the overview, the header keeps saying what is
 hidden:
 
 ```text
- gitmaster_flash 0.34.6 · ~/git · 3/61 repos · filter “api” · 2 to review (+7 hidden)
+ gitmaster_flash 0.34.7 · ~/git · 3/61 repos · filter “api” · 2 to review (+7 hidden)
 ```
 
 `3/61` is how much you see, and `+7 hidden` counts the repositories the filter

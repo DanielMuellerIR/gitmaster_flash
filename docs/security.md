@@ -28,10 +28,12 @@ scope, conflicts and what a partial batch can leave behind.
 `P` is intentionally limited to a non-public sync remote. It fetches first,
 requires a clean working tree and rejects behind or divergent history. Fetch and push
 URLs must identify one identical credential-free host/repository target; multiple
-or differing push URLs are blocked. The mix that is common at hosting services —
-fetch over HTTPS, push over SSH through the virtual `git` user — counts as the
-same target: `git@host:org/repo` and `https://host/org/repo` mean the same
-repository. Immediately before a confirmed mutation the
+or differing push URLs are blocked.
+On GitHub, `git@github.com:org/repo` and `https://github.com/org/repo` count as
+the same repository. SSH addresses with an explicit port keep that port in their
+identity, even for port 22, because SSH configuration can supply a different
+port when the address omits one. On regular SSH servers, absolute paths and
+paths relative to the account's home directory are distinct. Immediately before a confirmed mutation the
 branch, HEAD, index, worktree, remote identity and target OID are checked again.
 Push sends the approved commit OID through an explicit refspec. An exact target-OID lease prevents a
 remote deletion or concurrent move from turning it into an unreviewed update;

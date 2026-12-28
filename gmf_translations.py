@@ -1509,6 +1509,7 @@ TR = {
         "en": "Commands this session ran",
         "de": "In dieser Sitzung ausgeführte Befehle",
     },
+    "cmdlog_stopped": {"en": "execution cancelled", "de": "Ausführung abgebrochen"},
     "cmdlog_cancelled": {"en": "not run — cancelled", "de": "nicht ausgeführt — abgebrochen"},
     "cmdlog_empty": {
         "en": "(none yet — actions like C, P, G and R are listed here)",

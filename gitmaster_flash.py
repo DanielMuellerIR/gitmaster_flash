@@ -111,7 +111,7 @@ from gmf_text import (  # noqa: E402
 from gmf_translations import TR  # noqa: E402
 from gmf_translations import operation_label as localized_operation_label  # noqa: E402
 
-__version__ = "0.34.6"
+__version__ = "0.34.7"
 JSON_SCHEMA_VERSION = 1
 DIFF_MODES = ("combined", "staged", "unstaged")
 MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
@@ -3289,7 +3289,11 @@ def summarize_fetch_failures(st: RepoStatus) -> None:
 
 
 class GitCancelled(RuntimeError):
-    """Der Aufruf wurde abgebrochen, bevor er starten konnte."""
+    """Der Aufruf wurde vor dem Start oder während der Ausführung abgebrochen."""
+
+    def __init__(self, command: str, *, started: bool = False):
+        super().__init__(command)
+        self.started = started
 
 
 _GIT_CONTEXT = threading.local()
@@ -3365,21 +3369,17 @@ def _close_process_pipes(proc: subprocess.Popen) -> None:
                 pass
 
 
-def _stop_and_collect_process_group(proc: subprocess.Popen) -> tuple[str, str, bool]:
-    """Eine eigene Prozessgruppe beenden und höchstens fünf Sekunden einsammeln.
-
-    Liefert `(stdout, stderr, collected)`. Bei `collected=False` blieb eine
-    Ausgabe-Pipe trotz Beendigung über das 5-Sekunden-Limit hinaus offen.
-    """
+def _stop_and_collect_process_group(proc: subprocess.Popen) -> tuple[str, str]:
+    """Eine eigene Prozessgruppe beenden und ihre Ausgaben begrenzt einsammeln."""
     _kill_process_group(proc)
     try:
         out, err = proc.communicate(timeout=5)
-        return _decode_process_output(out), _decode_process_output(err), True
+        return _decode_process_output(out), _decode_process_output(err)
     except Exception:
         # Der ursprüngliche communicate()-Fehler bleibt die relevante Ursache;
         # Cleanupfehler dürfen ihn nicht ersetzen oder unendlich warten lassen.
         _close_process_pipes(proc)
-        return "", "", False
+        return "", ""
 
 
 def _communicate_git_process(
@@ -3397,10 +3397,8 @@ def _communicate_git_process(
     deadline = None if timeout is None else time.monotonic() + timeout
     while True:
         if scope.cancelled.is_set():
-            out, err, collected = _stop_and_collect_process_group(proc)
-            if not collected or proc.returncode is None:
-                raise GitCancelled(" ".join(str(part) for part in cmd[:3]))
-            return out, err
+            _stop_and_collect_process_group(proc)
+            raise GitCancelled(" ".join(str(part) for part in cmd[:3]), started=True)
         remaining = 0.1 if deadline is None else max(0.0, deadline - time.monotonic())
         try:
             raw_out, raw_err = proc.communicate(timeout=min(0.1, remaining))
@@ -3454,7 +3452,7 @@ def _run_process_group(
             # Prozessgruppe bereits einmalig beendet und eingesammelt.
             raise
         except subprocess.TimeoutExpired as exc:
-            out, err, _ = _stop_and_collect_process_group(proc)
+            out, err = _stop_and_collect_process_group(proc)
             raise subprocess.TimeoutExpired(
                 cmd, timeout if timeout is not None else exc.timeout, output=out, stderr=err
             ) from None
@@ -3486,7 +3484,7 @@ def _run_process_group(
                 scope.processes.discard(proc)
     returncode = proc.returncode
     if returncode is None:
-        raise GitCancelled(" ".join(str(part) for part in cmd[:3]))
+        raise GitCancelled(" ".join(str(part) for part in cmd[:3]), started=True)
     return subprocess.CompletedProcess(cmd, returncode, out, err)
 
 
@@ -3645,13 +3643,12 @@ def log_command(
     return line
 
 
-def log_cancelled(repo: Path, args: tuple[str, ...] | list[str]) -> str:
-    """Eine abgebrochene Aktion vermerken.
-
-    Ohne diesen Eintrag bliebe im Protokoll offen, ob der eben gezeigte Befehl nun
-    gelaufen ist oder nicht — "⊘ nicht ausgeführt" beantwortet das eindeutig.
-    """
-    line = f"⊘ {repo.name}: {format_git_command(args)}   ({t('cmdlog_cancelled')})"
+def log_cancelled(
+    repo: Path, args: tuple[str, ...] | list[str], *, started: bool = False
+) -> str:
+    """Einen Abbruch mit dem tatsächlichen Ausführungszustand vermerken."""
+    status = t("cmdlog_stopped" if started else "cmdlog_cancelled")
+    line = f"⊘ {repo.name}: {format_git_command(args)}   ({status})"
     COMMAND_LOG.append(line)
     del COMMAND_LOG[:-COMMAND_LOG_MAX]
     return line
@@ -3663,6 +3660,9 @@ def run_git_logged(
     """Wie run_git, protokolliert den Aufruf aber für die Befehlsansicht (H)."""
     try:
         r = run_git(repo, *args, timeout=timeout, env=env)
+    except GitCancelled as cancelled:
+        log_cancelled(repo, args, started=cancelled.started)
+        raise
     except (subprocess.TimeoutExpired, OSError):
         log_command(repo, args, returncode=None)
         raise
@@ -3844,7 +3844,10 @@ def _parse_remote_address(raw: str) -> _RemoteAddress:
                 raise ValueError("invalid remote URL host")
             # Ungültige Ports früh zentral ablehnen, damit Zielidentität, Anzeige
             # und argv-Prüfung nicht auseinanderlaufen.
-            _ = parsed.port
+            port = parsed.port
+            if scheme in _SSH_URL_SCHEMES and port == 0:
+                raise ValueError("invalid SSH remote port")
+            return _RemoteAddress("url", host=hostname, port=port, url=parsed)
         return _RemoteAddress("url", url=parsed)
     host_prefix, colon, _ = raw.partition(":")
     if not colon or "/" in host_prefix or raw.startswith(("/", "./", "../", "~")):
@@ -3890,7 +3893,6 @@ def canonical_remote_target(url: str, repo: Path | None = None) -> RemoteTarget:
     path = address.path
     user = ""
     scheme = ""
-    home_relative = False  # Pfad wird im Home-Verzeichnis des SSH-Benutzers aufgelöst
     if address.kind == "helper":
         raise ValueError("external remote helper")
     if address.kind == "scp":
@@ -3899,9 +3901,6 @@ def canonical_remote_target(url: str, repo: Path | None = None) -> RemoteTarget:
         is_local = False
         port = address.port
         user = address.user
-        # SCP ohne einen führenden Slash ist benutzerabhängig. Hosting-Dienste
-        # ordnen den virtuellen Benutzer „git“ dem HTTPS-Namensraum zu.
-        home_relative = not path.startswith("/") and (user != "git" or path.startswith("~"))
     elif address.url is not None:
         parsed = address.url
         scheme = parsed.scheme.lower()
@@ -3912,9 +3911,9 @@ def canonical_remote_target(url: str, repo: Path | None = None) -> RemoteTarget:
         if scheme == "file":
             path = urllib.parse.unquote(parsed.path)
         else:
-            host = _normal_host(parsed.hostname or "")
+            host = _normal_host(address.host)
             is_local = False
-            port = parsed.port
+            port = address.port
             path = _canonical_network_path(parsed.path)
             user = parsed.username or ""
     if is_local:
@@ -3931,30 +3930,28 @@ def canonical_remote_target(url: str, repo: Path | None = None) -> RemoteTarget:
         repo_id = path if path.startswith("/") else "/" + path
         if repo_id.endswith(".git"):
             repo_id = repo_id[:-4]
-        # Auch "~"-Pfade (ssh://host/~/repo, host:~/repo) hängen am Benutzer.
-        home_relative = home_relative or (
-            scheme in {"scp", "ssh", "git+ssh", "ssh+git"} and repo_id.startswith("/~")
+        ssh = scheme == "scp" or scheme in _SSH_URL_SCHEMES
+        # GitHub verwendet für git@github.com ohne Portangabe denselben
+        # virtuellen Repositorypfad wie HTTPS.
+        github_ssh = (
+            ssh
+            and host == "github.com"
+            and user == "git"
+            and port is None
+            and re.fullmatch(r"/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+", repo_id) is not None
+            and repo_id.rsplit("/", 1)[-1] not in {".", ".."}
         )
-        # Der Standardport gehört nicht in die Identität: `ssh://host/x` und
-        # `ssh://host:22/x` sind dasselbe Repo. Verglichen wird das
-        # kleingeschriebene Schema, nicht der Rohtext — sonst galt `SSH://…:22`
-        # als anderes Ziel als `ssh://…`, und eine gewöhnliche Konfiguration
-        # war ohne Not blockiert. `git+ssh`/`ssh+git` sprechen ebenfalls SSH.
-        default_port = (
-            (scheme in {"scp", "ssh", "git+ssh", "ssh+git"} and port == 22)
-            or (scheme == "https" and port == 443)
-            or (scheme == "http" and port == 80)
-            or (scheme == "git" and port == 9418)
-        )
-        # Der Benutzername bleibt aus der Anzeige (repo_id) heraus, gehört bei
-        # benutzerabhängigen Pfaden aber in die Identität: sonst gälten zwei
-        # verschiedene Home-Verzeichnisse als dasselbe Ziel — und ein
-        # "sicherer" Push ginge in das Repository des falschen Benutzers.
-        qualifier = f"~{user}" if home_relative else ""
-        canonical = json.dumps(
-            ["network", host, None if default_port else port, qualifier, repo_id],
-            separators=(",", ":"),
-        )
+        if ssh and not github_ssh:
+            # Ein expliziter SSH-Port übersteuert ssh_config. SCP- und
+            # SSH-Ziele können außerdem je nach Pfad und Konto abweichen.
+            ssh_path = path
+            if address.url is not None:
+                ssh_path = os.fsdecode(urllib.parse.unquote_to_bytes(address.url.path))
+            identity = ["ssh", host, port, user, ssh_path]
+        else:
+            default_port = {"https": 443, "http": 80, "git": 9418}.get(scheme)
+            identity = ["network", host, None if port == default_port else port, "", repo_id]
+        canonical = json.dumps(identity, separators=(",", ":"))
     fingerprint = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:20]
     return RemoteTarget(host, repo_id, fingerprint, is_local)
 
@@ -4749,16 +4746,10 @@ def _display_remote_address(raw: str, address: _RemoteAddress) -> str:
                 (parsed.scheme, parsed.hostname or "", parsed.path, "", "")
             )
             return terminal_text(clean)
-        hostname = parsed.hostname
-        if not hostname:
-            return terminal_text(t("err_invalid_target_scheme", scheme=parsed.scheme))
+        hostname = address.host
         host = f"[{hostname}]" if ":" in hostname else hostname
-        try:
-            port = parsed.port
-        except ValueError:
-            port = None
-        if port is not None:
-            host += f":{port}"
+        if address.port is not None:
+            host += f":{address.port}"
         # Nur bei ausdruecklichen SSH-Schemata ist der Benutzer (meist `git`)
         # Teil der hilfreichen Adresse. Bei allen anderen Schemata kann schon das
         # einzelne Userinfo-Feld ein Token sein und wird vollstaendig entfernt.
