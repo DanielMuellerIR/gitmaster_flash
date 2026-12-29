@@ -96,6 +96,27 @@ Comparisons run no external diff or textconv drivers.
   outcome is uncertain, check `git status` and `git log -1` first. The app
   never retries a write automatically.
 
+### Stashes and machine comparisons
+
+- The application identifies stashes by full commit IDs. It checks the order
+  before approval and each step. Git checks the final entry’s ID under lock
+  when deleting it. With several entries, Git needs a number that another
+  process can change between the check and deletion. Avoid concurrent stash
+  operations. If Git reports an unexpected removal, the app stops, displays
+  the ID and tries to preserve the object under `refs/gmf/recovery/<ID>`.
+  Inspect `git show <ID>` and `git stash list` before making further changes.
+- Applying uses `git stash apply --index`. Conflicts can change files. If
+  application fails the entry is retained. Special index states, linked
+  worktrees, submodules and path collisions can block application. Removal
+  always requires confirmation.
+- Native SSH comparison sends the folder request to the other machine.
+  The fixed command `gmf-rs --inventory-stdin` reads a JSON path. Password
+  prompts, agent forwarding and automatic acceptance of new host keys are
+  disabled. Use trusted SSH destinations only. Each side uses its own scan
+  configuration. The comparison transfers repository metadata, excluding
+  working file contents and remote URLs. Remote identifiers are linkable.
+  Keep exports private.
+
 ## Fetch and scan state
 
 The initial scan reads local state and remote-tracking refs. `R` refreshes

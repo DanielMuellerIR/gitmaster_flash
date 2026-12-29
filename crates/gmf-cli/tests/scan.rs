@@ -405,3 +405,227 @@ fn classic_reference_matches_local_changes() {
         assert_eq!(row[key], reference[key], "{key}");
     }
 }
+
+#[test]
+fn native_topology_distinguishes_locked_and_missing_worktrees() {
+    let f = Fixture::new();
+    f.commit();
+    let dir = f.root.join("peer");
+    f.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "--detach",
+        dir.to_str().unwrap(),
+        "HEAD",
+    ]);
+    let file = f.home.path().join("before.json");
+    fs::write(&file, f.run(&f.repo, &["--json"], 0).stdout).unwrap();
+    f.git(&[
+        "worktree",
+        "lock",
+        "--reason",
+        "test lock",
+        dir.to_str().unwrap(),
+    ]);
+    let rows: Value = serde_json::from_slice(
+        &f.run(&f.repo, &["--against", file.to_str().unwrap(), "--json"], 1)
+            .stdout,
+    )
+    .unwrap();
+    assert_eq!(rows["findings"][0]["reasons"][0], "worktrees");
+    f.git(&["worktree", "unlock", dir.to_str().unwrap()]);
+    fs::remove_dir_all(&dir).unwrap();
+    let after = f.run(&f.repo, &["--topology", "--json"], 0).stdout;
+    let data: Value = serde_json::from_slice(&after).unwrap();
+    let trees = data["repos"][0]["topology"]["worktrees"]
+        .as_array()
+        .unwrap();
+    assert!(
+        trees
+            .iter()
+            .any(|w| w["detached"] == true && w["present"] == false && w["prunable"] == true)
+    );
+    let second = f.home.path().join("after.json");
+    fs::write(&second, after).unwrap();
+    f.run(
+        &f.repo,
+        &[
+            "--compare",
+            file.to_str().unwrap(),
+            second.to_str().unwrap(),
+        ],
+        1,
+    );
+}
+
+#[test]
+fn native_topology_keeps_deleted_gitlink_and_records_child_changes() {
+    let f = Fixture::new();
+    f.commit();
+    let child = f.repo.join("lib");
+    let child_git = |args: &[&str]| {
+        assert!(
+            f.command("git")
+                .current_dir(&child)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    fs::create_dir(&child).unwrap();
+    child_git(&["init", "-q", "-b", "main"]);
+    child_git(&[
+        "-c",
+        "user.email=test@example.org",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "-qm",
+        "module",
+        "--allow-empty",
+    ]);
+    f.git(&["add", "lib"]);
+    f.git(&["commit", "-qm", "link"]);
+    fs::write(child.join("new"), "test").unwrap();
+    let first = f.scan()["topology"]["submodules"][0].clone();
+    assert_eq!(first["headOid"], first["checkedOutOid"]);
+    assert_eq!(first["untracked"], 1);
+    f.git(&["rm", "--cached", "lib"]);
+    let last = f.scan()["topology"]["submodules"][0].clone();
+    assert!(last["indexOid"].is_null());
+    assert_eq!(first["headOid"], last["headOid"]);
+}
+
+#[test]
+fn native_reports_are_read_only_and_limit_paths() {
+    let f = Fixture::new();
+    f.commit();
+    let report = |args: &[&str], code| -> Value {
+        serde_json::from_slice(&f.run(&f.repo, args, code).stdout).unwrap()
+    };
+    assert_eq!(
+        report(&["--file-diff", "first file", "--json"], 0)["diff"],
+        ""
+    );
+    fs::write(f.repo.join("first file"), "staged text\n").unwrap();
+    f.git(&["add", "first file"]);
+    fs::write(f.repo.join("first file"), "working text\n").unwrap();
+    let staged = report(
+        &[
+            "--file-diff",
+            "first file",
+            "--diff-mode",
+            "staged",
+            "--json",
+        ],
+        1,
+    );
+    assert!(staged["diff"].as_str().unwrap().contains("+staged text"));
+    assert!(!staged["diff"].as_str().unwrap().contains("+working text"));
+    for path in [
+        ".git/config",
+        "../other",
+        "./first file",
+        "first file/../first file",
+    ] {
+        f.run(&f.repo, &["--file-diff", path], 2);
+    }
+    f.run(&f.repo, &["--file-diff", "first file", "--stashes"], 2);
+    f.git(&["stash", "push", "-q", "-m", "example"]);
+    let stashes = report(&["--stashes", "--json"], 0);
+    let entry = &stashes["stashes"][0];
+    assert_eq!(entry["selector"], "stash@{0}");
+    assert_eq!(entry["files"][0]["staged"], "M");
+    assert!(
+        entry["files"][0]["diff"]
+            .to_string()
+            .contains("+working text")
+    );
+    assert_eq!(stashes, report(&["--stashes", "--json"], 0));
+}
+
+#[cfg(unix)]
+#[test]
+fn ssh_invokes_fixed_reader_and_transmits_literal_path_on_stdin() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    f.commit();
+    let alias = f.home.path().join("projects ' ; $HOME");
+    std::os::unix::fs::symlink(&f.root, &alias).unwrap();
+    let script = f.home.path().join("ssh");
+    fs::write(&script,r#"#!/bin/sh
+set -eu
+[ "$1" = -T ]
+shift
+while [ "$1" = -o ]; do shift 2; done
+[ "$#" = 3 ] && [ "$1" = -- ] && [ "$2" = user@host ] && [ "$3" = "gmf-rs --inventory-stdin" ] || exit 3
+exec "$GMF_PROBE" --inventory-stdin
+"#).unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    let run = |target: &str| {
+        f.command(env!("CARGO_BIN_EXE_gmf-rs"))
+            .arg(&f.root)
+            .args(["--diff", target, "--json"])
+            .env("GMF_PROBE", env!("CARGO_BIN_EXE_gmf-rs"))
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    f.home.path().display(),
+                    std::env::var("PATH").unwrap()
+                ),
+            )
+            .output()
+            .unwrap()
+    };
+    for target in ["user@host", "user@host:~/projects ' ; $HOME"] {
+        let result = run(target);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&result.stdout).unwrap()["findings"],
+            serde_json::json!([])
+        );
+    }
+    for bad in ["-V", "a@-V", "a b", "a@b@c", "host:", "host:\nabc"] {
+        assert_eq!(run(bad).status.code(), Some(2));
+    }
+}
+
+#[test]
+fn compares_target_identity_and_marks_older_or_uninspected_data() {
+    let f = Fixture::new();
+    f.commit();
+    let file = f.home.path().join("before.json");
+    let target = |status| {
+        serde_json::from_slice::<Value>(
+            &f.run(
+                &f.repo,
+                &["--against", file.to_str().unwrap(), "--json"],
+                status,
+            )
+            .stdout,
+        )
+        .unwrap()
+    };
+    f.git(&["remote", "add", "origin", "ssh://git@example.org/Case"]);
+    let bytes = f.run(&f.repo, &["--json"], 0).stdout;
+    assert!(!String::from_utf8_lossy(&bytes).contains("example.org"));
+    fs::write(&file, &bytes).unwrap();
+    assert_eq!(target(0)["findings"], serde_json::json!([]));
+    f.git(&["remote", "set-url", "origin", "ssh://git@example.org/case"]);
+    assert_eq!(target(1)["findings"][0]["reasons"][0], "remotes");
+    let mut old: Value = serde_json::from_slice(&bytes).unwrap();
+    old["repos"][0].as_object_mut().unwrap().remove("topology");
+    fs::write(&file, old.to_string()).unwrap();
+    assert_eq!(target(1)["findings"][0]["reasons"][0], "unknown");
+    f.git(&["remote", "remove", "origin"]);
+    f.git(&["worktree", "add", "-q", "--detach", "../outside", "HEAD"]);
+    fs::write(&file, f.run(&f.repo, &["--json"], 0).stdout).unwrap();
+    assert_eq!(target(1)["findings"][0]["reasons"][0], "worktrees");
+}

@@ -8,8 +8,8 @@ Fetch, Pull und Push verwenden geprüfte Ziele und eindeutige Refs. Die Schutzre
 
 [Desktop-App und Rust-CLI](desktop.de.md) lesen beim Start und in der
 Vorschau ausschließlich lokale Git-Daten. Beide bieten getrennte Schritte
-zum Abruf bei GitHub und zur Veröffentlichung. Die Listen- und JSON-Ausgabe
-des Rust-Kerns sendet nichts. Der explizite Einstieg `--classic` verwendet die
+zum Abruf bei GitHub und zur Veröffentlichung. Der normale Listen- und JSON-Scan
+bleibt lokal. Ein SSH-Vergleich erfordert eine eigene Anforderung. Der explizite Einstieg `--classic` verwendet die
 bisherigen Python-Regeln einschließlich seiner Fetch-Optionen.
 Ab „Fetch und Scan-Zustand“ beschreibt dieser Leitfaden die Python-Version.
 
@@ -107,6 +107,29 @@ externen Diff- oder Textconv-Treiber.
   vornehmen. Arbeitsdateien, HEAD und Branch lassen sich nicht gemeinsam
   atomar sperren. Bei einem unklaren Ausgang zuerst `git status` und
   `git log -1` prüfen. Die App wiederholt keine Schreibaktion automatisch.
+
+### Stashes und Rechnervergleich
+
+- Die Oberfläche zeigt Stashes anhand ihrer vollständigen Commit-IDs.
+  Vor der Freigabe und vor jedem Schritt prüft der Kern die Reihenfolge
+  der Einträge. Beim letzten Eintrag prüft Git die ID beim Löschen unter
+  Sperre. Bei mehreren Einträgen benötigt Git eine Nummer. Andere Prozesse
+  können sie zwischen Prüfung und Löschen verschieben. Daher währenddessen
+  keine weiteren Stash-Aktionen ausführen. Meldet Git eine unerwartet
+  gelöschte ID, bricht die App ab, zeigt die ID und versucht, das Objekt unter
+  `refs/gmf/recovery/<ID>` zu sichern. Vor weiteren Änderungen die gemeldete
+  ID mit `git show <ID>` und die Liste mit `git stash list` prüfen.
+- Anwenden verwendet `git stash apply --index`. Ein Konflikt kann Dateien
+  verändern. Bei einem Fehler wird der Eintrag nicht automatisch gelöscht.
+  Besondere Indexzustände, verknüpfte Worktrees, Submodule und kollidierende
+  Dateien können das Anwenden sperren. Löschen braucht immer eine Bestätigung.
+- Beim nativen SSH-Vergleich erhält der andere Rechner nur die Ordneranfrage.
+  Der feste Befehl `gmf-rs --inventory-stdin` liest den Pfad als JSON. Es gibt
+  keine Passwortabfrage, kein Agent-Forwarding und keine automatische Annahme
+  neuer Hostschlüssel. Nur eigene vertrauenswürdige SSH-Ziele verwenden.
+  Beide Seiten verwenden ihre eigene Scan-Konfiguration. Der Abgleich
+  überträgt Repo-Metadaten, keine Arbeitsdateien oder Remote-URLs. Die
+  Kennungen für Remote-Ziele sind wiedererkennbar. Exporte vertraulich behandeln.
 
 ## Fetch und Scan-Zustand
 

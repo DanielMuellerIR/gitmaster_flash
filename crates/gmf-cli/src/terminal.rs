@@ -13,6 +13,7 @@ use std::io;
 enum Action {
     Compare,
     Commit,
+    ManageStashes,
     Log,
     Send,
     Mark,
@@ -152,6 +153,7 @@ fn actions(de: bool) -> Vec<Command> {
             ],
         ),
         common(Commit, "edit"),
+        common(ManageStashes, "shelf"),
         common(Filter(Publish), "publish"),
         local(
             Preview,
@@ -321,6 +323,8 @@ fn interact(
                 (!matches!(cmd, Action::Details) || current.is_some())
                     && (!matches!(cmd, Action::Preview | Action::Mark)
                         || current.is_some_and(|r| r.publish))
+                    && (!matches!(cmd, Action::ManageStashes)
+                        || current.is_some_and(|r| r.stashes > 0 && !r.unknown))
                     && (!matches!(cmd, Action::Send) || !marked.is_empty())
                     && (!matches!(cmd, Action::Compare | Action::Commit)
                         || current.is_some_and(|r| !r.files.is_empty()))
@@ -557,6 +561,9 @@ fn interact(
                     if current.is_some_and(|r| !r.files.is_empty()) {
                         shortcut("C", "Commit");
                     }
+                    if current.is_some_and(|r| r.stashes > 0) {
+                        shortcut("Z", "Stashes");
+                    }
                     shortcut(tr("Leertaste", "Space"), tr("Aktionen", "Actions"));
                     if args.view == View::Publish {
                         shortcut("X", tr("Markieren", "Mark"));
@@ -763,6 +770,18 @@ fn interact(
             }
             log.extend(results);
             command = Action::Refresh;
+        } else if matches!(command, Action::ManageStashes) {
+            mode = Mode::Browse;
+            let Some(shelf) = idx.and_then(|i| data.stashes(i).ok()) else {
+                notice = tr("! Stashes nicht verfügbar", "! Stashes unavailable");
+                continue;
+            };
+            let Some(result) = super::stashes::run(term, &shelf, de)? else {
+                continue;
+            };
+            log.push(result.clone());
+            super::confirm::report(term, "Stashes", &[result], de)?;
+            command = Action::Refresh;
         } else if matches!(command, Action::Commit) {
             if let Some(changes) = idx.and_then(|i| data.changes(i).ok()) {
                 let result = super::diff::edit(term, changes, de)?;
@@ -796,7 +815,9 @@ fn interact(
         }
         mode = Mode::Browse;
         match command {
-            Action::Commit | Action::Send | Action::Transfer(_) => unreachable!(),
+            Action::ManageStashes | Action::Commit | Action::Send | Action::Transfer(_) => {
+                unreachable!()
+            }
             Action::Mark => {
                 if let Some(row) = current
                     && !marked.remove(&row.name)
@@ -907,7 +928,7 @@ fn interact(
                 selected = 0;
             }
             Action::Details => {
-                details = idx.and_then(|i| data.details(i).ok());
+                details = idx.and_then(|i| data.details(i, de).ok());
                 mode = Mode::Details;
                 offset = 0;
                 horizontal = 0;
@@ -959,6 +980,7 @@ mod tests {
                 ("GitHub hochladen", "G"),
                 ("sync upload", "P"),
                 ("speichern", "C"),
+                ("stash apply", "Z"),
                 ("download tracking", "U"),
                 ("alle holen", "R"),
             ] {

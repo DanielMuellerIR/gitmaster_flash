@@ -56,8 +56,7 @@ pub(super) async fn open_changes(
         .clone()
         .filter(|s| s.time == u128::from(time))
         .ok_or("selection")?;
-    *state.editor.lock().unwrap() = None;
-    *state.pending.lock().unwrap() = None;
+    state.clear_actions();
     state.show_changes(
         spawn_blocking(move || data.changes(repo))
             .await

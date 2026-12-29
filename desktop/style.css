@@ -474,3 +474,15 @@ td.date, td.outgoing { font: 12px var(--mono); }
   #folder-tabs button { padding-inline: 7px; }
   .tab-scroll { width: 19px; }
 }
+
+.shelf-entry { display: flex; padding: 14px 8px 7px; gap: 8px; align-items: flex-start; font-size: 12px; color: var(--dim); cursor: pointer; }
+.shelf-entry strong { display: block; color: var(--label); font-size: 13px; font-weight: 560; margin-top: 3px; overflow-wrap: anywhere; }
+.shelf-entry code { color: var(--brand); }
+.shelf-entry input { margin: 2px 0; width: 15px; height: 15px; accent-color: var(--action); flex: none; }
+.change-row [data-pos] span { overflow-wrap: anywhere; }
+#edit-footer [data-mode] { white-space: normal; }
+#shelf-current { overflow-wrap: anywhere; }
+
+.ssh-peer { display: grid; align-items: center; grid-template-columns: minmax(0,1fr) auto; gap: 7px; padding-block: 14px; border-block: 1px solid var(--line); }
+.ssh-peer label, .ssh-peer small { grid-column: 1 / -1; }
+.ssh-peer input { padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--side); color: var(--label); font: 13px var(--mono); min-width: 0; }

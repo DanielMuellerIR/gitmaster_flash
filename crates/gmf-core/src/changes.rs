@@ -68,7 +68,7 @@ struct Working {
     executable: bool,
 }
 
-fn os_path(raw: &[u8]) -> Result<&OsStr> {
+pub(crate) fn os_path(raw: &[u8]) -> Result<&OsStr> {
     #[cfg(unix)]
     return Ok(<OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(raw));
     #[cfg(windows)]
@@ -113,7 +113,7 @@ fn read_index(git: &Git) -> Result<Index> {
     )
 }
 
-fn supported(git: &Git, row: &Repo) -> Result<()> {
+pub(crate) fn supported(git: &Git, row: &Repo) -> Result<()> {
     if !row.operation.is_empty() || row.conflicts > 0 {
         return Err("operation");
     }
@@ -427,3 +427,56 @@ impl Changes {
 }
 #[cfg(test)]
 mod tests;
+
+/// Einzelbericht ohne rekursiven Scan. Nur ein genau passender Git-Pfad ist erlaubt.
+pub fn file_report(root: &Path, file: &Path, mode: &str) -> Result<(String, String, String)> {
+    let path = root.canonicalize().map_err(|_| "folder")?;
+    let git = Git {
+        path: &path,
+        config: &Config::load()?,
+        cancelled: &AtomicBool::new(false),
+    };
+    if git
+        .run_git(&["rev-parse", "--show-prefix"])
+        .map_err(|_| "folder")?
+        != b"\n"
+    {
+        return Err("folder");
+    }
+    #[cfg(windows)]
+    let file = PathBuf::from(file.to_str().ok_or("path")?.replace('\\', "/"));
+    let raw = file.as_os_str().as_encoded_bytes();
+    if raw
+        .split(|b| *b == b'/')
+        .any(|p| matches!(p, b"" | b".." | b"."))
+    {
+        return Err("path");
+    }
+    crate::topology::child_path(&path, raw).map_err(|_| "path")?;
+    let changes = Changes::read(&path, "")?;
+    let text =
+        if let Some((idx, item)) = changes.files.iter().enumerate().find(|(_, f)| f.raw == raw) {
+            if (mode == "staged" && !item.staged) || (mode == "unstaged" && !item.unstaged) {
+                String::new()
+            } else {
+                changes
+                    .preview(idx, if mode == "combined" { "total" } else { mode })?
+                    .text
+            }
+        } else {
+            let (code, _) = git.command(
+                &["--literal-pathspecs", "ls-files", "--error-unmatch", "--"],
+                Some(os_path(raw)?),
+            )?;
+            if code != 0 {
+                return Err("path");
+            }
+            String::new()
+        };
+    let safe = text
+        .split('\n')
+        .map(|s| display(s.as_bytes()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok((display(raw), crate::topology::path_key(raw), safe))
+}

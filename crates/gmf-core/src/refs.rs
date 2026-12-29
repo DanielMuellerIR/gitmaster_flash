@@ -15,7 +15,7 @@ pub(crate) fn github_host(host: &str) -> bool {
     host == "github.com" || host.ends_with(".github.com")
 }
 
-pub(crate) fn endpoint(raw: &str) -> (String, String) {
+fn remote_url(raw: &str) -> Option<url::Url> {
     // SCP-Schreibweise nur bei einem Host vor dem ersten Schrägstrich.
     let parsed = if raw.contains("://") {
         url::Url::parse(raw)
@@ -25,14 +25,50 @@ pub(crate) fn endpoint(raw: &str) -> (String, String) {
     {
         url::Url::parse(&format!("ssh://{host}/{path}"))
     } else {
+        return None;
+    };
+    parsed
+        .ok()
+        .filter(|url| matches!(url.scheme(), "ssh" | "git" | "https" | "http"))
+}
+
+// Keine Zugangsdaten, Suchparameter oder Adressen in den Bericht übernehmen.
+fn endpoint_id(raw: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let Some(url) = remote_url(raw) else {
+        return String::new();
+    };
+    let host = url
+        .host_str()
+        .unwrap_or("")
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let path = url.path().trim_end_matches('/');
+    let github = github_host(&host);
+    // Auf privaten Hosts können relative SCP-Pfade und absolute SSH-Pfade,
+    // Großschreibung, .git-Endungen und Protokolle verschiedene Repos bezeichnen.
+    let path = if github {
+        path.strip_suffix(".git")
+            .unwrap_or(path)
+            .to_ascii_lowercase()
+    } else {
+        path.to_owned()
+    };
+    let kind = if github {
+        "github"
+    } else if !raw.contains("://") {
+        "scp"
+    } else {
+        url.scheme()
+    };
+    let port = url.port().map_or_else(String::new, |v| v.to_string());
+    crate::topology::path_key(&Sha256::digest(format!("{kind}:{host}:{port}/{path}")))
+}
+
+pub(crate) fn endpoint(raw: &str) -> (String, String) {
+    let Some(url) = remote_url(raw) else {
         return Default::default();
     };
-    let Ok(url) = parsed else {
-        return Default::default();
-    };
-    if !matches!(url.scheme(), "ssh" | "git" | "https" | "http") {
-        return Default::default();
-    }
     let host = url
         .host_str()
         .unwrap_or("")
@@ -135,6 +171,7 @@ pub fn inspect(git: &Git, repo: &mut Repo) -> Result<(), ()> {
         if let Some(local) = name.strip_prefix(b"refs/heads/") {
             let branch = display(local);
             local_ids.insert(branch.clone(), id);
+            repo.branch_ids.insert(branch.clone(), id.into());
             if *current == b"*" {
                 head_matches = branch == repo.branch && id == repo.oid;
             }
@@ -156,6 +193,10 @@ pub fn inspect(git: &Git, repo: &mut Repo) -> Result<(), ()> {
             .any(|s| github_host(&endpoint(s).0));
         let mut r = Remote {
             name: display(name.as_bytes()),
+            endpoint_id: target
+                .fetch
+                .first()
+                .map_or_else(String::new, |raw| endpoint_id(raw)),
             sync: sync == Some(name),
             public,
             ..Remote::default()
@@ -181,6 +222,7 @@ pub fn inspect(git: &Git, repo: &mut Repo) -> Result<(), ()> {
                     let mut measured = r.clone();
                     if compare(git, &repo.oid, id, &key, &mut measured).is_ok() {
                         measured.checked = true;
+                        measured.tip = id.to_string();
                         if public {
                             repo.destination = super::publication::Destination::parse(
                                 &target.fetch[0],

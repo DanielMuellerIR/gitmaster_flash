@@ -11,6 +11,15 @@ and lists affected repositories and reasons. Exit code 1 indicates findings
 and 2 an error. For Python machine comparison, use `gmf-rs --classic --json`
 or the Python version.
 
+`--diff HOST` and `--compare LEFT RIGHT` also return `gmf.compare.v1`
+with `--json`. New Rust exports include full local commit IDs in `branchIds`
+and `topology` with `worktrees` and `submodules`. A submodule has separate
+`headOid`, `indexOid` and `checkedOutOid` fields. `endpointId` identifies
+supported remote targets and `tip` the measured tracking commit.
+The read-only reports `--stashes` and `--file-diff` use `kind` set to `stashes`
+and `file_diff` respectively. Invocation errors go to standard error. These
+reports cannot be used as inputs to `--compare`.
+
 `schema_version` describes the JSON contract. `version` identifies the program
 that measured the repositories. Adding optional fields does not change schema 1;
 a future incompatible schema is rejected. Older object snapshots containing

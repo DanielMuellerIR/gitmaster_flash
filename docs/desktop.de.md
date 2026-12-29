@@ -144,6 +144,7 @@ Spalten, `--table` mit der Tabelle. Im kompakten Modus erklärt die Zeile
 | `C` | Lokale Änderungen bearbeiten. ← und → wechseln Dateien, 1 bis 3 die Ebene |
 | `+`, `-` | Ganze Datei vormerken bzw. Vormerkung entfernen, Zeichen nach Prüfung wiederholen und Enter drücken |
 | Leertaste, `C` im Bearbeitungsmodus | Vorgemerkte Fassung auswählen, Nachricht eingeben und mit `commit` bestätigen |
+| `S`, `Z` | Repos mit Stashes filtern, Stashes des gewählten Repos öffnen |
 | `X`, `B` | GitHub-Repo markieren, alle Markierungen einschließlich ausgeblendeter prüfen |
 | `N`, `U`, `R` | Lokal neu einlesen, Remote wählen, alle geeigneten Ziele des Ordners prüfen |
 | `L`, `P` | Fast-Forward oder Push zum privaten Sync-Ziel prüfen |
@@ -160,6 +161,29 @@ eine Tabelle aus, `--list --compact` eine Spaltenliste. In der Tabelle stehen
 M, D, U und C für geändert, gelöscht, unversioniert und Konflikt. Ein
 Ausrufezeichen kennzeichnet eine unvollständige Prüfung. Die Pfeile zählen
 ausgehende und eingehende Commits.
+
+### Stashes ansehen und wiederherstellen
+
+**S** filtert die Repo-Liste. **Z** oder **Stashes verwalten** öffnet die
+gesicherten Änderungen des aktuellen Repos. Wechsle mit ↑ und ↓ zwischen
+Dateien. Im Terminal blättern Bild ↑ und Bild ↓ durch den Vergleich. In
+der App kannst du eine Datei rechts anklicken. Die Vorschau unterscheidet
+Arbeitsdateien, Vormerkungen und neue Dateien, soweit im Stash vorhanden.
+
+Ein Häkchen oder die Leertaste im Terminal wählt **den ganzen Stash**.
+Beim Öffnen ist die Auswahl leer. Prüfe vor dem Bestätigen Branch, Stashes
+und Pfade. Im Terminal das angezeigte Wort eingeben und Enter drücken.
+
+| Aktion | Im Terminal | Wirkung |
+|---|---|---|
+| Anwenden & behalten | **A**, `apply` | Dateien und Vormerkungen wiederherstellen. Der Stash bleibt erhalten. |
+| Anwenden & löschen | **P**, `pop` | Erst nach erfolgreichem Anwenden den geprüften Stash löschen. |
+| Nur löschen | **D**, `drop` | Den Stash ohne Wiederherstellung endgültig entfernen. |
+
+Zum Anwenden einen sauberen lokalen Branch verwenden. Die älteste Auswahl
+kommt zuerst. Fehler und wiederhergestellte Vormerkungen beenden die Serie.
+Bereits abgeschlossene Schritte bleiben bestehen. Nach Konflikten erst
+Arbeitsdateien, Index und Stash-Liste prüfen. [Schutzregeln](security.de.md#rust-version).
 
 ### Mehrere Repos auf GitHub veröffentlichen
 
@@ -215,12 +239,37 @@ Speichere unter **Rechnervergleich** eine vollständige JSON-Datei oder nutze
 steht für einen Fehler. Nur vollständige `gmf.local.v1`-Stände bis 32 MiB
 verwenden. Der Export enthält vertrauliche relative Namen und Git-Stände.
 
-Geprüft werden unter anderem Branch und HEAD, bekannte Remote-Zähler,
-angezeigte Branch-IDs und gemeinsam ausstehender Sync. Lokale Änderungen,
-Stashes, Submodule und Messfehler bleiben Hinweise. Remote-Adressen und
-Arbeitsdateiinhalte werden nicht verglichen. Für vollständige Zielidentitäten,
-das bisherige Schema 1 und SSH steht auf macOS und Linux mit Python und
-curses der bisherige Einstieg zur Verfügung. Am Ziel genügt Python mit Git.
+Die aktuelle Messung vergleicht HEAD, vollständige lokale Branch-IDs,
+Tracking-Stände, Merkmale der Remote-Ziele, registrierte Worktrees und
+direkte Submodule. Lokale Änderungen, vorhandene Stashes und unvollständige
+Prüfungen bleiben Hinweise. Das gilt auch für ältere Exporte ohne vollständige
+Branch-IDs oder Worktree- und Submoduldaten, nicht identifizierbare Remote-Ziele
+und Worktrees außerhalb der erfassten Repos. Dateiinhalt und die Erreichbarkeit von
+Git-Servern werden beim Vergleich nicht geprüft.
+
+Unter **Rechnervergleich** ein SSH-Ziel angeben und die Systemabfrage prüfen.
+Ohne Pfad wird ein Ordner unter dem eigenen Benutzerverzeichnis relativ zum
+dortigen Benutzerverzeichnis gesucht. Sonst wird der absolute Pfad verwendet.
+Auf der Gegenseite müssen Git und `gmf-rs` für die nicht interaktive Anmeldung
+im Suchpfad liegen. Die SSH-Verbindung braucht einen bekannten Hostschlüssel
+und eine Anmeldung ohne Rückfrage. Auf Windows können SSH-Aliase benutzt werden.
+
+```sh
+gmf-rs --compare hier.json dort.json --json
+gmf-rs ~/projekte --diff example-host
+gmf-rs ~/projekte --diff example-host:~/code --json
+gmf-rs --topology .
+gmf-rs --stashes .
+gmf-rs --file-diff src/main.rs --diff-mode staged --json
+```
+
+Für `--stashes` und `--file-diff` die Repo-Wurzel angeben. Der Dateipfad ist
+relativ dazu. `--diff-mode` wählt `combined`, `staged` oder `unstaged`.
+Beide Befehle lesen lokal und unterstützen `--json`. Eine Dateidifferenz
+ergibt Exit-Code 1, ein erfolgreicher Stash-Bericht 0, ein Fehler 2.
+
+Für bestehende Skripte mit Schema 1 und SSH-Ziele mit Python und Git
+gibt es unter macOS und Linux weiterhin den bisherigen Einstieg.
 
 ```sh
 gmf-rs --classic --json .
@@ -248,8 +297,8 @@ Fehlende lokale Daten sagen nichts über die Erreichbarkeit des Servers aus.
 Die Abdeckung verwendet direkte lokal bekannte Remote-Refs. Symbolische
 Refs zählen nicht als Beleg. Bei flachen Klonen kann das Ergebnis unbekannt
 bleiben. Details laden die letzten sechs Commits, bis zu 80 Stashes, die
-Worktrees und eingetragene Submodule. Die vollständige Topologieprüfung und
-die Stash-Aktionen bleiben in `--classic`. Unter Windows wird ein Git-Prozess
+Worktrees und eingetragene Submodule. Der Startscan spart diese Detailabfragen aus.
+Unter Windows wird ein Git-Prozess
 direkt nach dem Start einem Job zugeordnet. Bereits vorher gestartete Kinder
 können sich einem Abbruch entziehen.
 
@@ -266,10 +315,13 @@ mit Python und curses die beiden JSON-Ausgaben bei teilweise vorgemerkten
 Änderungen. In einer grafischen Sitzung prüft
 `cargo run --locked -p gitmaster-flash -- --smoke-test .` die eingebettete
 Oberfläche mit mindestens einem lesbaren Repo in einem unsichtbaren Fenster.
-Mit einem einzelnen geänderten Test-Repo wird zusätzlich der Dateivergleich
-geprüft. Schreibaktionen bleiben im Test deaktiviert. Diesen Test auf jeder
-Zielplattform ausführen. Ein lokaler Entwicklungsbuild
-enthält keinen Installer und ist für lokale Tests vorgesehen.
+Ein einzelnes Test-Repo mit Änderungen und einem Stash prüft zusätzlich den
+Datei- und den Stash-Vergleich. Schreibaktionen bleiben im Test deaktiviert.
+Auf jeder Zielplattform prüfen. Für einen WebView2-Erststart unter Windows
+`WEBVIEW2_USER_DATA_FOLDER` nur für den Testprozess auf ein neues, leeres
+Verzeichnis setzen. Ein lokaler Entwicklungsbuild enthält keinen Installer
+und ist für lokale Tests vorgesehen. Weitere Schritte stehen in der
+[Installationsanleitung](installation.de.md).
 
 ## Den Entwurf ausprobieren
 
@@ -321,7 +373,7 @@ Schriften, Farben und Steuerelemente.
 | Desktop | Tauri 2 mit gemeinsamem JavaScript, HTML und CSS. Plattformabhängige Integration an den Rändern |
 | Terminal | Ratatui und Crossterm für die interaktive Ansicht, Clap für die CLI, Serde für JSON |
 | Git | Installiertes Git über einen nicht interaktiven Adapter mit Zeitgrenzen, Prozessbesitz und redigiertem Protokoll |
-| Übergang | Python als Referenz für Tests und zunächst als übertragbarer SSH-Helfer |
+| Übergang | Python als Testreferenz und optionaler SSH-Helfer für `--classic` |
 
 Die Desktop-App und das Terminal verwenden denselben Kern. Die Oberfläche
 erhält Anzeigetexte und stabile Identitäten. Sie baut keine Git-Befehle aus

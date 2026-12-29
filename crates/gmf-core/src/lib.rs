@@ -6,7 +6,10 @@ mod git;
 pub mod inventory;
 pub mod publication;
 mod refs;
+pub mod ssh;
+pub mod stash;
 mod status;
+pub mod topology;
 
 use git::Git;
 use serde::{Deserialize, Serialize};
@@ -90,10 +93,15 @@ pub struct Repo {
     pub files: Vec<(char, String)>,
     pub branches: Vec<(String, String, String, &'static str)>,
     pub other_branches: usize,
+    pub branch_ids: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub topology: Option<topology::Topology>,
     pub uncovered_commits: BTreeMap<String, usize>,
     pub remotes: Vec<Remote>,
     #[serde(skip)]
     path: PathBuf,
+    #[serde(skip)]
+    scan_root: PathBuf,
     #[serde(skip)]
     destination: Option<publication::Destination>,
     #[serde(skip)]
@@ -120,6 +128,10 @@ pub struct Remote {
     #[serde(skip)]
     destination: Option<publication::Destination>,
     pub name: String,
+    #[serde(default, rename = "endpointId")]
+    pub endpoint_id: String,
+    #[serde(default)]
+    pub tip: String,
     pub sync: bool,
     pub public: bool,
     pub ahead: usize,
@@ -189,6 +201,7 @@ fn discover(root: &Path, config: &Config, cancelled: &AtomicBool) -> std::io::Re
             };
             repos.push(Repo {
                 path,
+                scan_root: root.into(),
                 name,
                 review: true,
                 ..Repo::default()
@@ -298,6 +311,7 @@ pub fn scan_with_cancel(
         if refs::inspect(&git, repo).is_err() {
             repo.remotes.clear();
             repo.branches.clear();
+            repo.branch_ids.clear();
             repo.access = true;
             return;
         }

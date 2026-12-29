@@ -361,3 +361,175 @@ fn editor_rejects_replaced_parent_even_if_target_is_inside_repo() {
     std::os::unix::fs::symlink("old", f.repo.join("src")).unwrap();
     assert_eq!(data.working_file(0), Err("path"));
 }
+
+impl Fixture {
+    fn shelf(&self) -> crate::stash::Shelf {
+        crate::scan(&self.repo, &Config::default(), |_| {})
+            .unwrap()
+            .stashes(0)
+            .unwrap()
+    }
+    fn save_stash(&self) {
+        self.file("first", "index\n");
+        self.git(&["add", "first"]);
+        self.file("first", "working\n");
+        self.file("new file", "untracked\n");
+        self.git(&["stash", "push", "-q", "-u", "-m", "example"]);
+    }
+}
+
+#[test]
+fn stash_layers_pop_and_drop_preserve_edits() {
+    let f = Fixture::new();
+    f.initial();
+    f.save_stash();
+    let data = f.shelf();
+    let entry = &data.entries[0];
+    assert_eq!(entry.files.len(), 2);
+    assert_eq!(entry.files[0].staged, "M");
+    assert!(entry.files[1].untracked);
+    let diff = data.diff(0, 0, false).unwrap();
+    assert!(diff.iter().any(|l| l == "+working"));
+    assert!(diff.iter().any(|l| l == "+index"));
+    assert!(
+        data.diff(0, 1, false)
+            .unwrap()
+            .iter()
+            .any(|l| l == "+untracked")
+    );
+    let out = data.prepare("pop", &[0]).unwrap().execute();
+    assert_eq!(out.status, "done");
+    assert_eq!(out.completed, 1);
+    assert_eq!(f.git(&["show", ":first"]), "index");
+    assert_eq!(
+        fs::read_to_string(f.repo.join("first")).unwrap(),
+        "working\n"
+    );
+    assert_eq!(
+        fs::read_to_string(f.repo.join("new file")).unwrap(),
+        "untracked\n"
+    );
+    assert_eq!(f.git(&["stash", "list"]), "");
+}
+
+#[test]
+fn changed_stash_numbering_and_ignored_collisions_revoke_approval() {
+    let f = Fixture::new();
+    f.initial();
+    f.save_stash();
+    let data = f.shelf();
+    let apply = data.prepare("apply", &[0]).unwrap();
+    fs::create_dir_all(f.repo.join(".git/info")).unwrap();
+    f.file(".git/info/exclude", "new file\n");
+    f.file("new file", "keep");
+    assert_eq!(apply.execute().status, "collision");
+    assert_eq!(fs::read_to_string(f.repo.join("new file")).unwrap(), "keep");
+    let drop = data.prepare("drop", &[0]).unwrap();
+    f.file("first", "new stash");
+    f.git(&["stash", "push", "-q"]);
+    assert_eq!(drop.execute().status, "changed");
+    assert_eq!(f.shelf().entries.len(), 2);
+    f.file("first", "other staged");
+    f.git(&["add", "first"]);
+    assert!(matches!(f.shelf().prepare("apply", &[0]), Err("dirty")));
+    assert_eq!(
+        f.shelf()
+            .prepare("drop", &[0, 1])
+            .unwrap()
+            .execute()
+            .completed,
+        2
+    );
+    assert_eq!(f.git(&["show", ":first"]), "other staged");
+}
+
+#[test]
+fn stash_conflict_keeps_entry_and_staged_batch_stops() {
+    let f = Fixture::new();
+    f.initial();
+    f.save_stash();
+    f.file("second", "new");
+    f.git(&["stash", "push", "-q", "-u"]);
+    let result = f.shelf().prepare("apply", &[0, 1]).unwrap().execute();
+    assert_eq!(result.status, "staged");
+    assert_eq!(result.completed, 1);
+    assert_eq!(f.git(&["show", ":first"]), "index");
+    assert_eq!(f.shelf().entries.len(), 2);
+    let g = Fixture::new();
+    g.initial();
+    g.file("first", "conflict\n");
+    g.git(&["stash", "push", "-q"]);
+    g.file("first", "diverged\n");
+    g.git(&["commit", "-am", "diverged", "-q"]);
+    let result = g.shelf().prepare("pop", &[0]).unwrap().execute();
+    assert_eq!(result.status, "conflict");
+    assert_eq!(g.shelf().entries.len(), 1);
+}
+
+#[test]
+fn topology_tracks_locked_checkout_and_removed_gitlink() {
+    let f = Fixture::new();
+    f.initial();
+    let id = f.git(&["rev-parse", "HEAD"]);
+    f.git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        "160000",
+        &id,
+        "lib ext",
+    ]);
+    f.git(&["commit", "-qm", "module"]);
+    f.git(&["worktree", "add", "--quiet", "--detach", "linked"]);
+    f.git(&["worktree", "lock", "--reason", "in use", "linked"]);
+    f.git(&["rm", "--cached", "--", "lib ext"]);
+    let mut snap = crate::scan(&f.repo, &Config::default(), |_| {}).unwrap();
+    snap.inspect_topology(&Config::default());
+    let t = snap.repos[0].topology.as_ref().unwrap();
+    assert!(!t.incomplete());
+    assert!(
+        t.worktrees
+            .iter()
+            .any(|w| w.locked && w.detached && w.lock_reason == "in use" && w.in_scan_root)
+    );
+    assert_eq!(t.submodules[0].head_oid, Some(id));
+    assert!(t.submodules[0].index_oid.is_none());
+}
+
+#[test]
+fn stash_overlap_is_blocked_before_pop_and_reordered_stack_cannot_drop() {
+    let f = Fixture::new();
+    f.initial();
+    f.file("first", "first edit");
+    f.git(&["stash", "push", "-q"]);
+    let one = f.shelf();
+    let pending = one.prepare("drop", &[0]).unwrap();
+    f.file("first", "second edit");
+    f.git(&["stash", "push", "-q"]);
+    assert_eq!(pending.execute().status, "changed");
+    let entries = f.shelf();
+    for mode in ["pop", "apply"] {
+        assert!(matches!(entries.prepare(mode, &[1, 0]), Err("overlap")));
+    }
+    assert_eq!(f.shelf().entries.len(), 2);
+    assert_eq!(f.git(&["status", "--porcelain"]), "");
+    let result = entries.prepare("drop", &[1]).unwrap().execute();
+    assert_eq!(result.status, "done");
+    assert_eq!(f.shelf().entries[0].oid, entries.entries[0].oid);
+    assert_eq!(
+        f.shelf().prepare("drop", &[0]).unwrap().execute().status,
+        "done"
+    );
+    assert!(f.shelf().entries.is_empty());
+}
+
+#[test]
+fn changed_branch_invalidates_prior_worktree_measurement() {
+    let f = Fixture::new();
+    f.initial();
+    let mut snap = crate::scan(&f.repo, &Config::default(), |_| {}).unwrap();
+    f.git(&["checkout", "-qb", "new"]);
+    snap.inspect_topology(&Config::default());
+    assert!(snap.repos[0].topology.as_ref().unwrap().worktrees_error);
+    assert!(snap.repos[0].access);
+}

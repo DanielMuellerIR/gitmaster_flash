@@ -14,7 +14,9 @@ Die [Rust-Version für macOS, Linux und Windows](docs/desktop.de.md) bietet
 eine Desktop-App und ein interaktives Terminal. Ein Klick auf eine Datei
 öffnet den Vergleich direkt in der Übersicht. Mit ↑ und ↓ die Datei wechseln,
 mit der Leertaste die Arbeitsdatei ansehen. **C** öffnet die Commit-Auswahl
-in beiden Programmen. Im Terminal wechselt **M** zwischen kompakter Ansicht
+in beiden Programmen. **Z** öffnet die Stashes mit Dateivorschau und Auswahl.
+Der Rechnervergleich liest gespeicherte Stände oder fragt sie per SSH ab.
+Im Terminal wechselt **M** zwischen kompakter Ansicht
 und Tabelle. Mehrere GitHub-Repos lassen sich gemeinsam prüfen und nach
 Bestätigung veröffentlichen. Die folgenden Anleitungen beschreiben die
 weiterhin verfügbare Python-Version.

@@ -135,6 +135,7 @@ summarizes the selected repo in compact view. **?** opens the symbol key.
 | `C` | Edit local changes. ← and → change files, 1 to 3 change layers |
 | `+`, `-` | Stage or unstage a whole file. Review, repeat the sign and press Enter |
 | Space, `C` in edit mode | Select a staged version, enter a message and confirm with `commit` |
+| `S`, `Z` | Filter repositories with stashes, open stashes of the selected repository |
 | `X`, `B` | Mark a GitHub repository, review all marks including hidden ones |
 | `N`, `U`, `R` | Rescan locally, choose a remote, review all eligible targets in the folder |
 | `L`, `P` | Review a fast-forward or push to the private sync remote |
@@ -150,6 +151,29 @@ function remains unchanged.
 table. `--list --compact` prints columns. In the table M, D, U and C mean
 modified, deleted, untracked and conflict. An exclamation mark indicates an
 incomplete check. Arrows count outgoing and incoming commits.
+
+### Inspect and restore stashes
+
+**S** filters the list of repositories. **Z** or **Manage stashes** opens
+saved changes for the current repository. Switch files with ↑ and ↓. Use
+Page Up and Page Down to scroll a patch in the terminal. In the app, click
+a file on the right. The preview distinguishes working files, staged
+versions and new files where present.
+
+A checkbox or Space in the terminal selects **an entire stash**. Nothing
+is selected initially. Review the branch, entries and paths before accepting.
+In the terminal, type the word shown and press Enter.
+
+| Action | Terminal | Effect |
+|---|---|---|
+| Apply & keep | **A**, `apply` | Restore files and staging. Keep the stash. |
+| Apply & delete | **P**, `pop` | Remove the checked stash only after successfully applying it. |
+| Delete only | **D**, `drop` | Permanently remove the stash without restoring files. |
+
+Apply to a clean local branch. The oldest selected stash comes first.
+Errors and restored staged changes stop the batch. Completed steps remain
+in effect. After conflicts, review the working tree, index and stash list
+first. See [safeguards](security.md#rust-version).
 
 ### Publish several repositories to GitHub
 
@@ -201,12 +225,35 @@ Exit 0 means no findings, 1 indicates findings and 2 an error. Use complete
 `gmf.local.v1` scans up to 32 MiB. The file contains private relative names
 and Git states.
 
-The comparison checks the branch, HEAD, known remote counters, displayed
-branch IDs and shared pending sync. Local edits, stashes, submodules and
-inspection failures remain findings. It does not compare remote addresses
-or working file contents. For full endpoint identity checks, schema 1 and
-SSH use the original entry point on macOS and Linux with Python and curses.
-The remote machine needs Python and Git.
+The current scan compares HEAD, full local branch IDs, tracking refs,
+remote identifiers, registered worktrees and direct submodules. Local edits,
+existing stashes and incomplete inspections remain findings. This includes
+older exports missing full branch IDs or worktree and submodule data, remote
+targets without identifiers and worktrees outside the scanned repositories.
+The comparison does not check file contents or contact the Git servers.
+
+Under **Compare scans**, enter an SSH target and review the system prompt.
+Without a path, directories inside your home use the same home-relative path
+on the other machine. Other paths are absolute. The peer needs Git and
+`gmf-rs` on the non-interactive login PATH. SSH requires a known host key and
+a login without prompts. SSH aliases also work on Windows.
+
+```sh
+gmf-rs --compare here.json there.json --json
+gmf-rs ~/projects --diff example-host
+gmf-rs ~/projects --diff example-host:~/code --json
+gmf-rs --topology .
+gmf-rs --stashes .
+gmf-rs --file-diff src/main.rs --diff-mode staged --json
+```
+
+For `--stashes` and `--file-diff`, specify the repository root. File paths
+are relative to this root. `--diff-mode` selects `combined`, `staged` or
+`unstaged`. Both commands read local state and support `--json`. A file
+difference returns 1, a successful stash report returns 0 and errors return 2.
+
+For existing schema 1 scripts and SSH targets with Python and Git, use the
+original entry point on macOS and Linux.
 
 ```sh
 gmf-rs --classic --json .
@@ -232,7 +279,7 @@ diff or textconv drivers. The scanner compares same-name local tracking refs wit
 server availability. Branch coverage uses direct local remote-tracking refs.
 Symbolic refs provide no evidence. Results can remain unknown for shallow
 clones. Details load up to six commits, 80 stashes, worktrees and registered
-submodules. Full topology checks and stash actions remain in `--classic`.
+submodules. The startup scan skips these detail queries.
 On Windows the scanner assigns Git
 to a job immediately after startup. Children started before assignment may
 escape cancellation.
@@ -250,9 +297,12 @@ uses Python and curses to compare both JSON outputs for partially staged
 changes. In a desktop session,
 `cargo run --locked -p gitmaster-flash -- --smoke-test .` checks the embedded
 frontend in a hidden window with at least one readable repository. With a
-single modified test repo this also checks the file comparison. Write
-actions are disabled during this test. Run this test on each target platform. Development builds are intended for local
-testing and do not include an installer.
+single modified test repository containing a stash it also checks the file
+and stash comparisons. Write actions are disabled during the test. Run it on
+each target platform. To test a WebView2 first launch on Windows, set
+`WEBVIEW2_USER_DATA_FOLDER` to a new, empty directory for the test process
+only. Development builds are intended for local testing and do not include
+an installer. See the [installation guide](installation.md) for packaging.
 
 ## Try the preview
 
@@ -301,7 +351,7 @@ and controls.
 | Desktop | Tauri 2 with shared JavaScript, HTML and CSS. Isolate platform integration |
 | Terminal | Ratatui and Crossterm for interactive use, Clap for the CLI, Serde for JSON |
 | Git | Installed Git via a noninteractive adapter with deadlines, process ownership and redacted logs |
-| Transition | Python as reference for tests and initially as the transferable SSH helper |
+| Transition | Python as test reference and optional SSH helper for `--classic` |
 
 Desktop and terminal share one core. Provide display text and stable identities
 to the UI. Never assemble Git commands from displayed paths. Test raw Unix

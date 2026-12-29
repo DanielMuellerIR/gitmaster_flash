@@ -10,6 +10,7 @@ mod editor;
 mod files;
 mod folders;
 mod publish;
+mod stashes;
 mod sync;
 mod window;
 
@@ -23,12 +24,14 @@ struct Workspace {
     busy: AtomicBool,
     pending: Mutex<Option<publish::Pending>>,
     transfers: Mutex<Option<sync::Plan>>,
+    stashes: Mutex<Option<(u64, Arc<gmf_core::stash::Shelf>)>>,
     editor: Mutex<Option<editor::Session>>,
     smoke: bool,
 }
 
 impl Workspace {
     fn clear_actions(&self) {
+        *self.stashes.lock().unwrap() = None;
         *self.pending.lock().unwrap() = None;
         *self.transfers.lock().unwrap() = None;
         *self.editor.lock().unwrap() = None;
@@ -135,6 +138,7 @@ async fn repo_details(
     state: State<'_, Workspace>,
     time: u64,
     repo: usize,
+    de: bool,
 ) -> Result<gmf_core::details::Details, &'static str> {
     let data = state
         .last
@@ -143,7 +147,7 @@ async fn repo_details(
         .clone()
         .filter(|s| s.time == u128::from(time))
         .ok_or("selection")?;
-    tauri::async_runtime::spawn_blocking(move || data.details(repo))
+    tauri::async_runtime::spawn_blocking(move || data.details(repo, de))
         .await
         .map_err(|_| "git")?
 }
@@ -197,6 +201,10 @@ fn main() {
             repo_details,
             files::working_action,
             files::inventory_file,
+            files::compare_ssh,
+            stashes::open_stashes,
+            stashes::stash_diff,
+            stashes::run_stash,
             files::editors,
             files::choose_editor,
             editor::open_changes,

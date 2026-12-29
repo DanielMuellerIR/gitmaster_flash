@@ -173,16 +173,17 @@ function loadDetails(r) {
   const repo=active,time=source.time;
   async function show(){
     try {
-      const key=time+'-'+repo;
-      if (!detailCache.has(key)) detailCache.set(key,native.invoke('repo_details',{repo,time}));
+      const key=time+'-'+repo+'-'+lang;
+      if (!detailCache.has(key)) detailCache.set(key,native.invoke('repo_details',{repo,time,de:lang==='de'}));
       const d=await detailCache.get(key);
       if (!node.isConnected || source.time!==time || repo!==active || !d) return;
       const group=(title,rows)=>rows.length ? `<hr><h3>${title}</h3><div class="timeline">${rows.map(([id,text])=>`<div><span>${escape(text)}</span><code>${escape(id)}</code></div>`).join('')}</div>`:'';
-      node.innerHTML=group('Stashes',d.stashes)+group(TR('Letzte Commits','Recent commits'),d.commits)+
-        (d.worktrees.length>1?group('Worktrees',d.worktrees):'')+group(TR('Submodule','Submodules'),d.modules);
+      node.innerHTML=(r.stashes?`<hr><button class="outlined" data-action="shelf">${icon('box',16)}${TR('Stashes verwalten','Manage stashes')} <kbd>Z</kbd></button>`:'')+
+        group('Stashes',d.stashes)+group(TR('Letzte Commits','Recent commits'),d.commits)+
+        (d.worktrees.length>1||d.topology?.worktreesError?group('Worktrees',d.worktrees):'')+group(TR('Submodule','Submodules'),d.modules);
     } catch { if (node.isConnected) node.textContent=TR('Zusatzinformationen nicht verfügbar.','Details unavailable.'); }
   }
-  if (detailCache.has(time+'-'+repo)) show(); else detailTimer=setTimeout(show,110);
+  if (detailCache.has(time+'-'+repo+'-'+lang)) show(); else detailTimer=setTimeout(show,110);
 }
 
 function nextReview(){
@@ -211,22 +212,37 @@ function inventoryDialog(){
   if (!native||scanning||source.phase!=='complete') return;
   const title=TR('Rechnervergleich','Compare scans');
   dialog('inventory',title,`<p>${TR('Speichere alle Repos des Ordners als JSON oder vergleiche sie mit einer vollständigen Rust-Messung. Die Datei enthält relative Namen, Branches und Git-Stände. Vertraulich aufbewahren.','Save all repositories as JSON or compare them with a complete Rust scan. The file contains relative names, branches and Git states. Keep it private.')}</p>
-    <p>${TR('Verglichen werden die lokal bekannten Stände. Dateiinhalte und Serveradressen werden nicht verglichen.','Compares locally known state. File contents and server addresses are not compared.')}</p>
+    <p>${TR('Verglichen werden Git-Stände, Arbeitskopien und Submodule. Dateiinhalte bleiben lokal.','Checks Git state, worktrees and submodules. File contents stay local.')}</p>
+    <div class="ssh-peer">
+      <label for="ssh-peer">${TR('Anderer Rechner über SSH','Other computer over SSH')}</label>
+      <input id="ssh-peer" placeholder="host:~/projects" autocomplete="off" spellcheck="false">
+      <button id="read-ssh" class="outlined" disabled>${TR('Vergleichen…','Compare…')}</button>
+      <small>${TR('Nur Host für denselben Ordner unter deinem Benutzerverzeichnis. Auf dem Ziel muss gmf-rs im Suchpfad liegen.','Enter just a host for the same home-relative folder. The peer must have gmf-rs on its PATH.')}</small>
+    </div>
     <div class="dialogfoot"><button id="save-inventory" class="outlined">${TR('Stand speichern…','Save scan…')}</button>
       <button id="read-inventory" class="primary">${TR('Mit Datei vergleichen…','Compare with file…')}</button></div>`);
-  for (const save of [true,false]){
-    $(save?'#save-inventory':'#read-inventory').onclick=async()=>{
-      publicationWait(title,TR('Datei auswählen…','Choose a file…'));
+  const peer=$('#ssh-peer'),start=$('#read-ssh');
+  peer.oninput=()=>{start.disabled=!peer.value.trim();};
+  peer.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();start.click();}};
+  for (const mode of ['save-inventory','read-inventory','read-ssh']){
+    $('#'+mode).onclick=async()=>{
+      const save=mode==='save-inventory',ssh=mode==='read-ssh',target=peer.value.trim();
+      publicationWait(title,ssh?TR('SSH-Vergleich wird vorbereitet…','Preparing SSH comparison…'):TR('Datei auswählen…','Choose a file…'));
       try{
-        const data=await native.invoke('inventory_file',{time:source.time,save});
+        const data=ssh?await native.invoke('compare_ssh',{time:source.time,target,de:lang==='de'}):await native.invoke('inventory_file',{time:source.time,save});
         if (data===null) {modal.close();return;}
         const labels={unknown:TR('Prüfung unvollständig','Incomplete inspection'),work:TR('Arbeitsstand prüfen','Review working tree'),
-          head:'HEAD',remotes:'Remotes',branches:'Branches',stashes:'Stashes',modules:TR('Submodule','Submodules'),
-          sync:TR('Gemeinsamer Sync-Bedarf','Shared sync difference'),here:TR('Nur hier','Only here'),there:TR('Nur in Datei','Only in file')};
+          head:'HEAD',worktrees:'Worktrees',remotes:'Remotes',branches:'Branches',stashes:'Stashes',modules:TR('Submodule','Submodules'),
+          sync:TR('Gemeinsamer Sync-Bedarf','Shared sync difference'),here:TR('Nur hier','Only here'),there:TR('Nur dort','Only there')};
         const note=save?TR('Stand gespeichert.','Scan saved.'):data.length?data.length+TR(' Repos zu prüfen',' repositories to review'):TR('Keine Auffälligkeiten in den verglichenen Merkmalen.','No issues in the compared fields.');
         const rows=save?'':data.map(row=>`<div class="branchline"><div><strong>${escape(row.name)}</strong><small>${row.reasons.map(k=>labels[k]).join(' · ')}</small></div></div>`).join('');
         dialog('inventory',title,`<p>${note}</p>${rows}`);activity(note);
       }catch(error){
+        if (error==='cancelled') {modal.close();return;}
+        if (ssh) {
+          const message=error==='target'?TR('Ziel als [Benutzer@]Host[:Ordner] angeben.','Specify [user@]host[:folder].'):TR('Vergleich fehlgeschlagen. Hostschlüssel, SSH-Anmeldung, Ordner und gmf-rs am Ziel prüfen.','Comparison failed. Check host key, SSH login, directory and gmf-rs on the peer.');
+          dialog('inventory',title,`<p>${message}</p>`);return;
+        }
         dialog('inventory',title,`<p>${save?error==='large'?TR('Stand größer als 32 MiB.','Scan exceeds 32 MiB.'):TR('Speichern fehlgeschlagen. Einen neuen, beschreibbaren Dateinamen wählen.','Save failed. Choose an unused writable filename.'):TR('Vollständige gmf.local.v1-Datei bis 32 MiB erforderlich.','Expected a complete gmf.local.v1 file up to 32 MiB.')}</p>`);
       }finally{publicationBusy=false;}
     };

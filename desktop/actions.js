@@ -6,6 +6,11 @@ const sharedActions = {
     "de": ["Änderungen & Commit", "Dateien vergleichen, vormerken und die Auswahl lokal committen."],
     "en": ["Changes & commit", "Compare files, stage changes and commit the selection locally."]
   },
+  "shelf": {
+    "key": "Z", "icon": "box", "terms": "stash zwischenspeicher apply anwenden pop drop löschen restore wiederherstellen",
+    "de": ["Stashes verwalten", "Dateien vergleichen, Stashes anwenden oder nach Bestätigung löschen."],
+    "en": ["Manage stashes", "Inspect files, apply stashes or delete them after confirmation."]
+  },
   "refresh": {
     "key": "N", "icon": "refresh", "terms": "refresh aktualisieren neu lesen scan rescan prüfen",
     "de": ["Lokal neu einlesen", "Den ganzen Ordner ohne Netzwerkzugriff prüfen."],

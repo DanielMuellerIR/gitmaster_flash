@@ -11,6 +11,15 @@ kennzeichnet ihre lokalen Ausgaben durch `format`. `gmf-rs --json` liefert
 kennzeichnet Befunde, 2 einen Fehler. Für den Python-Rechnervergleich
 verwende `gmf-rs --classic --json` oder die Python-Version.
 
+`--diff HOST` und `--compare LINKS RECHTS` liefern mit `--json` ebenfalls
+`gmf.compare.v1`. Neue Rust-Exporte enthalten `branchIds` mit vollständigen
+Commit-IDs und `topology` mit `worktrees` und `submodules`. Ein Submodul hat
+getrennte Werte für `headOid`, `indexOid` und `checkedOutOid`. `endpointId`
+kennzeichnet unterstützte Remote-Ziele, `tip` den gemessenen Tracking-Commit.
+Die lesenden Einzelberichte `--stashes` und `--file-diff` verwenden `kind`
+mit `stashes` bzw. `file_diff`. Bei einem Aufruffehler steht die Meldung auf
+dem Fehlerkanal. Diese Berichte sind keine Eingaben für `--compare`.
+
 `schema_version` bezeichnet den JSON-Vertrag, `version` die messende
 Programmversion. Zusätzliche optionale Felder ändern Schema 1 nicht;
 ein künftig inkompatibles Schema wird abgelehnt. Ältere Objekt-Snapshots mit

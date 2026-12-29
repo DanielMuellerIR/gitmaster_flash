@@ -8,6 +8,7 @@ pub struct Details {
     pub commits: Vec<(String, String)>,
     pub stashes: Vec<(String, String)>,
     pub worktrees: Vec<(String, String)>,
+    pub topology: crate::topology::Topology,
     pub modules: Vec<(String, String)>,
 }
 
@@ -22,7 +23,7 @@ fn history(bytes: &[u8]) -> Vec<(String, String)> {
 }
 
 impl Snapshot {
-    pub fn details(&self, index: usize) -> Result<Details, &'static str> {
+    pub fn details(&self, index: usize, de: bool) -> Result<Details, &'static str> {
         let row = self
             .repos
             .get(index)
@@ -49,38 +50,8 @@ impl Snapshot {
         if row.stashes > 0 {
             data.stashes = history(&read(&["stash", "list", "-80", "--format=%gd%x00%gs"])?);
         }
-        let mut tree = None;
-        for item in read(&["worktree", "list", "--porcelain", "-z"])?.split(|b| *b == 0) {
-            if let Some(path) = item.strip_prefix(b"worktree ") {
-                let last = path
-                    .rsplit(|b| *b == b'/' || cfg!(windows) && *b == b'\\')
-                    .next()
-                    .unwrap_or(path);
-                tree = Some((display(last), String::new()));
-            } else if let Some(branch) = item.strip_prefix(b"branch refs/heads/")
-                && let Some(t) = tree.as_mut()
-            {
-                t.1 = display(branch);
-            } else if let Some(id) = item.strip_prefix(b"HEAD ")
-                && let Some(t) = tree.as_mut()
-            {
-                t.1 = display(&id[..id.len().min(8)]);
-            } else if item.is_empty()
-                && let Some(t) = tree.take()
-            {
-                data.worktrees.push(t);
-            }
-        }
-        if row.modules > 0 || row.path.join(".gitmodules").is_file() {
-            for field in read(&["ls-files", "--stage", "-z"])?.split(|b| *b == 0) {
-                if let Some(parts) = field.strip_prefix(b"160000 ")
-                    && let Some(tab) = parts.iter().position(|b| *b == b'\t')
-                {
-                    data.modules
-                        .push((display(&parts[tab + 1..]), display(&parts[..tab.min(8)])));
-                }
-            }
-        }
+        data.topology = crate::topology::Topology::inspect(&git, row);
+        (data.worktrees, data.modules) = data.topology.summary(de);
         Ok(data)
     }
 }

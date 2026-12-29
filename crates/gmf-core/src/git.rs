@@ -174,77 +174,89 @@ impl Git<'_> {
             cmd.arg(path);
         }
 
-        #[cfg(unix)]
-        if target.is_some() {
-            use std::os::unix::process::CommandExt;
-            // SAFETY: setsid ist async-signal-sicher. Keine Passwortabfrage über /dev/tty.
-            unsafe {
-                cmd.pre_exec(|| {
-                    if libc::setsid() == -1 {
-                        Err(io::Error::last_os_error())
-                    } else {
-                        Ok(())
-                    }
-                });
-            }
-        } else {
-            std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-        }
-        #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x08000000); // CREATE_NO_WINDOW
-
-        let mut child = cmd.spawn().map_err(|_| "git")?;
-        #[cfg(windows)]
-        let job = own_job(&mut child).map_err(|_| "git")?;
-        let pipe = child.stdout.take().ok_or("git")?;
-        // Parallel leeren, sonst blockiert Git bei langen Dateilisten vor dem Timeout.
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        std::thread::spawn(move || {
-            let mut out = Vec::new();
-            let result = pipe.take(limit + 1).read_to_end(&mut out);
-            let _ = tx.send(result.map(|_| out));
-        });
-        let timeout = Duration::from_secs(self.config.git_timeout.clamp(1, 120));
-        let started = Instant::now();
-        let status = loop {
-            match child.wait_timeout(Duration::from_millis(100)) {
-                Ok(Some(status)) => break status,
-                Ok(None)
-                    if started.elapsed() < timeout && !self.cancelled.load(Ordering::Relaxed) =>
-                {
-                    continue;
-                }
-                _ => {
-                    #[cfg(unix)]
-                    // SAFETY: eigene Prozessgruppe, Kind noch nicht eingesammelt.
-                    unsafe {
-                        libc::kill(-(child.id() as i32), libc::SIGKILL);
-                    }
-                    #[cfg(windows)]
-                    {
-                        use std::os::windows::io::AsRawHandle;
-                        // SAFETY: der Job gehört diesem Aufruf und bleibt bis zum Ende gültig.
-                        unsafe {
-                            windows_sys::Win32::System::JobObjects::TerminateJobObject(
-                                job.as_raw_handle(),
-                                1,
-                            );
-                        }
-                    }
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err("git");
-                }
-            }
-        };
-        let out: io::Result<Vec<u8>> =
-            rx.recv_timeout(Duration::from_secs(1)).map_err(|_| "git")?;
-        let out = out.map_err(|_| "git")?;
-        if out.len() as u64 > limit {
-            return Err("large");
-        }
-        Ok((status.code().ok_or("git")?, out))
+        run_bounded(
+            cmd,
+            limit,
+            Duration::from_secs(self.config.git_timeout.clamp(1, 120)),
+            self.cancelled,
+            target.is_some(),
+        )
     }
+}
+
+pub(crate) fn run_bounded(
+    mut cmd: Command,
+    limit: u64,
+    timeout: Duration,
+    cancelled: &AtomicBool,
+    _detach: bool,
+) -> Result<(i32, Vec<u8>), &'static str> {
+    #[cfg(unix)]
+    if _detach {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: setsid ist async-signal-sicher. Keine Passwortabfrage über /dev/tty.
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    Err(io::Error::last_os_error())
+                } else {
+                    Ok(())
+                }
+            });
+        }
+    } else {
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    }
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x08000000); // CREATE_NO_WINDOW
+
+    let mut child = cmd.spawn().map_err(|_| "git")?;
+    #[cfg(windows)]
+    let job = own_job(&mut child).map_err(|_| "git")?;
+    let pipe = child.stdout.take().ok_or("git")?;
+    // Parallel leeren, sonst blockiert Git bei langen Dateilisten vor dem Timeout.
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let result = pipe.take(limit + 1).read_to_end(&mut out);
+        let _ = tx.send(result.map(|_| out));
+    });
+    let started = Instant::now();
+    let status = loop {
+        match child.wait_timeout(Duration::from_millis(100)) {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < timeout && !cancelled.load(Ordering::Relaxed) => {
+                continue;
+            }
+            _ => {
+                #[cfg(unix)]
+                // SAFETY: eigene Prozessgruppe, Kind noch nicht eingesammelt.
+                unsafe {
+                    libc::kill(-(child.id() as i32), libc::SIGKILL);
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::io::AsRawHandle;
+                    // SAFETY: der Job gehört diesem Aufruf und bleibt bis zum Ende gültig.
+                    unsafe {
+                        windows_sys::Win32::System::JobObjects::TerminateJobObject(
+                            job.as_raw_handle(),
+                            1,
+                        );
+                    }
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("git");
+            }
+        }
+    };
+    let out: io::Result<Vec<u8>> = rx.recv_timeout(Duration::from_secs(1)).map_err(|_| "git")?;
+    let out = out.map_err(|_| "git")?;
+    if out.len() as u64 > limit {
+        return Err("large");
+    }
+    Ok((status.code().ok_or("git")?, out))
 }
 
 // Unter Windows fasst ein eigener Job Git und seine Hilfsprozesse zusammen.

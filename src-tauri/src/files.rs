@@ -307,6 +307,28 @@ pub(super) async fn working_action(
     .map_err(|_| "tool")?
 }
 
+fn inventory_root(state: &Workspace, time: u64) -> Result<PathBuf> {
+    if state
+        .last
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_none_or(|s| s.time != u128::from(time))
+    {
+        return Err("selection");
+    }
+    state.root.lock().unwrap().clone().ok_or("folder")
+}
+
+// Zwischen der angezeigten Tabelle und dem Dialog können Repos hinzugekommen
+// oder verschwunden sein. Export und Gegenprobe messen den ganzen Ordner neu.
+fn fresh_inventory(root: &Path) -> Result<gmf_core::Snapshot> {
+    let config = gmf_core::Config::load()?;
+    let mut snapshot = gmf_core::scan(root, &config, |_| {})?;
+    snapshot.inspect_topology(&config);
+    Ok(snapshot)
+}
+
 /// Dateinamen und Zielpfade ausschließlich im Systemdialog wählen. Ein Export
 /// darf weder eine bestehende Datei noch einen symbolischen Link überschreiben.
 #[tauri::command]
@@ -320,13 +342,7 @@ pub(super) async fn inventory_file(
     if state.smoke {
         return Err("selection");
     }
-    let data = state
-        .last
-        .lock()
-        .unwrap()
-        .clone()
-        .filter(|s| s.time == u128::from(time))
-        .ok_or("selection")?;
+    let root = inventory_root(&state, time)?;
     let picker = rfd::AsyncFileDialog::new().add_filter("JSON", &["json"]);
     let choice = if save {
         picker
@@ -341,8 +357,9 @@ pub(super) async fn inventory_file(
     };
     let path = choice.path().to_owned();
     spawn_blocking(move || {
+        let data = fresh_inventory(&root)?;
         if save {
-            let bytes = serde_json::to_vec(&*data).map_err(|_| "snapshot")?;
+            let bytes = serde_json::to_vec(&data).map_err(|_| "snapshot")?;
             if bytes.len() > 32 * 1024 * 1024 {
                 return Err("large");
             }
@@ -362,6 +379,40 @@ pub(super) async fn inventory_file(
     })
     .await
     .map_err(|_| "snapshot")?
+}
+
+#[tauri::command]
+pub(super) async fn compare_ssh(
+    state: State<'_, Workspace>,
+    time: u64,
+    target: String,
+    de: bool,
+) -> Result<Vec<gmf_core::inventory::Finding>> {
+    let _operation = state.begin()?;
+    if state.smoke {
+        return Err("selection");
+    }
+    let root = inventory_root(&state, time)?;
+    let peer = gmf_core::ssh::Peer::parse(&target, &root)?;
+    let prompt = if de {
+        "Repo-Stände per SSH lesen? Die Gegenstelle erhält den Ordnerpfad."
+    } else {
+        "Read repository state via SSH? The peer receives the folder path."
+    };
+    if !super::editor::confirm(
+        "Gitmaster Flash · SSH",
+        format!("{prompt}\n\n{}", peer.description()),
+    )
+    .await
+    {
+        return Err("cancelled");
+    }
+    spawn_blocking(move || {
+        let data = fresh_inventory(&root)?;
+        peer.compare(&data)
+    })
+    .await
+    .map_err(|_| "ssh")?
 }
 
 #[cfg(test)]

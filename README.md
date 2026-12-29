@@ -13,7 +13,8 @@ repository directly.
 The [Rust version for macOS, Linux and Windows](docs/desktop.md) includes
 a desktop app and an interactive terminal. Click a file to compare it in the
 main view. Use ↑ and ↓ to change files and Space to preview the working file.
-**C** opens the commit workflow in both apps. In the terminal, **M** switches
+**C** opens the commit workflow in both apps. **Z** opens stashes with file previews and selection.
+Compare saved scans or read a second scan over SSH. In the terminal, **M** switches
 between compact and table views. You can review several GitHub repositories
 and publish the approved branches together. The following instructions cover
 the existing Python version.

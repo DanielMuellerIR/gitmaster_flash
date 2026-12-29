@@ -431,9 +431,10 @@ function palette() {
     ...(native ? [
       ['source','folder',TR('Ordner öffnen','Open folder'),TR('Ein Repo oder mehrere Projekte lokal prüfen.','Inspect one repo or a folder of projects.'),key+'O','open ordner wechseln'],
       ...(current() && count(current()) && !scanning ? [sharedCommand('edit')] : []),
+      ...(current()?.stashes && !scanning ? [sharedCommand('shelf')] : []),
       sharedCommand('refresh'),
     ] : []),
-    ...(native && source.phase==='complete'?[['inventory','panel',TR('Rechnervergleich','Compare scans'),TR('Stand exportieren oder mit einer anderen Messung vergleichen.','Export or compare scans from another machine.'),'','snapshot json vergleich rechner']]:[]),
+    ...(native && source.phase==='complete'?[['inventory','panel',TR('Rechnervergleich','Compare scans'),TR('Stand exportieren oder mit einer anderen Messung vergleichen.','Export or compare scans from another machine.'),'','snapshot json vergleich rechner ssh host']]:[]),
     ['layout','settings',TR('Ansicht anpassen','Customize view'),TR('Spalten, Sortierung und Aktualisierung ändern.','Choose columns, sorting and refresh options.'),'','spalten sortieren settings'],
     ['review','next',TR('Nächstes offenes Repo','Next pending repository'),TR('Zum nächsten sichtbaren Repo mit Prüfbedarf springen.','Select the next visible repository needing attention.'),']','next weiter'],
     ['search','search',TR('Repository suchen','Search repositories'),TR('Filtert Namen und Branches beim Tippen.','Filter names and branches as you type.'),key+'F','find'],
@@ -583,6 +584,7 @@ function run(action,id) {
       break;
     case 'preview': preview([...selected]); break;
     case 'single': preview([active]); break;
+    case 'shelf': if (native && current()?.stashes) openShelf(); break;
     case 'edit': if (!scanning && current() && count(current())) openEditor(); break;
     case 'file': {
       if (!waiting() && !scanning) openEditor(current().files[+id][1]);
@@ -636,7 +638,7 @@ document.addEventListener('keydown',e=>{
     }
     return;
   }
-  if (editor) { editorKey(e,k,mod); return; }
+  if (editor) { if (editor.shelf) shelfKey(e,k,mod); else editorKey(e,k,mod); return; }
   if (mod) {
     if (native && k==='j') {e.preventDefault();run('log');return;}
     if (native && k==='o') { e.preventDefault(); run('source'); return; }
@@ -795,12 +797,16 @@ async function readFolder(choose,dropId=null,tabId=null) {
   }
   if (!smoke) return failure;
   if (smoke) {
+    // WebView2 kann beim ersten Start die Tabelle vor dem Icon zeichnen.
+    // Bei einem Ladefehler muss der Test mit Diagnose regulär enden.
+    const icon=$('.brand img');
+    const loaded=await icon?.decode().then(()=>true,()=>false);
     await document.fonts.ready;
     const rows=document.querySelectorAll('tr[data-row]');
     let success=ok && source.phase==='complete' && +$('#listing table')?.getAttribute('aria-rowcount')===source.repos.length+1 &&
-      rows.length>0 && !source.repos.some(r=>r.unknown) && $('.brand img').naturalWidth>0 &&
+      rows.length>0 && !source.repos.some(r=>r.unknown) && loaded===true && icon.naturalWidth>0 &&
       document.fonts.check('14px Geist') && $('tr.active').textContent.includes(current().name);
-    const checks={table:success,width:innerWidth,height:innerHeight,total:document.scrollingElement.scrollHeight};
+    const checks={table:success,icon:!!loaded,width:innerWidth,height:innerHeight,total:document.scrollingElement.scrollHeight};
     window.scrollTo(0,document.documentElement.scrollHeight);
     success=success && scrollY===0 && $('#top').getBoundingClientRect().top===0 &&
       document.scrollingElement.scrollHeight===innerHeight;
@@ -838,6 +844,13 @@ async function readFolder(choose,dropId=null,tabId=null) {
       checks.topAfter=$('#top').getBoundingClientRect().top;
       checks.frameScroll=app.scrollTop;
       success=success && $('#editor').hidden && checks.topAfter===0 && app.scrollTop===0;
+    }
+    if (success && rows.length===1 && current().stashes) {
+      await openShelf();
+      success=!!editor?.shelf && !!$('#edit-files .chosen') && !!$('#edit-patch .patch-cell') &&
+        $('#edit-footer button').disabled && !$('#edit-files input:checked') && !modal.open;
+      checks.stashes=success;
+      closeEditor();
     }
     // Auch den nativen Vorschauvertrag prüfen. Der Test darf niemals einen Abruf starten.
     const pending=source.repos.findIndex(repo=>repo.publish);

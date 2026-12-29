@@ -12,6 +12,37 @@ directory in a terminal. The Linux app requires GTK 3, WebKitGTK 4.1 and
 Zenity. Windows uses WebView2. Optional `--classic` mode requires Python with
 curses. The installation scripts below leave the Rust version untouched.
 
+### Install and update
+
+On macOS open the DMG and drag **Gitmaster Flash.app** to **Applications**.
+For terminal use, optionally copy `gmf-rs` and `gmf-rs.zsh` into the same
+folder. Run `source /path/to/folder/gmf-rs.zsh` in Zsh to enable the `gmfr`
+function with directory switching.
+
+To update, quit the app and replace the app bundle or extracted folder.
+To uninstall, remove the app and any separately copied programs. This
+preserves locally saved folder tabs and settings. If you installed a Linux
+package through a package manager, use it for updates and removal.
+
+### Build a macOS package from source
+
+This requires Rust, the Tauri CLI and Xcode tools. Adjust the release path
+if you set a custom `CARGO_TARGET_DIR`.
+
+```sh
+cargo build --release --locked --workspace
+cargo tauri build --bundles app
+./package-macos.sh --check target/release check-output
+```
+
+The check uses a copy and a local test repository. Each run needs a fresh
+output directory. For signing, set `SIGN_IDENTITY` to your Developer ID
+and `NOTARY_PROFILE` to the name of the keychain profile.
+`./package-macos.sh --notarize target/release signed-output` submits the
+signed app and CLI to Apple, followed by the signed DMG. The script verifies
+the tickets and Gatekeeper assessment and saves `Gitmaster-Flash.dmg` in
+the output directory.
+
 ## Python terminal
 
 The Python version requires Python 3.9+, Git 2.36+ and a UTF-8 terminal with curses.

@@ -13,6 +13,38 @@ Unter Linux sind GTK 3, WebKitGTK 4.1 und Zenity für die App erforderlich.
 Windows verwendet WebView2. Der optionale Modus `--classic` benötigt Python
 mit curses. Die Installationsskripte unten ändern die Rust-Version nicht.
 
+### Installieren und aktualisieren
+
+Auf dem Mac das DMG öffnen und **Gitmaster Flash.app** nach **Programme**
+ziehen. Für das Terminal bei Bedarf `gmf-rs` und `gmf-rs.zsh` zusammen in
+einen eigenen Ordner kopieren. Mit `source /pfad/zum/ordner/gmf-rs.zsh`
+steht in Zsh die Funktion `gmfr` mit Verzeichniswechsel zur Verfügung.
+
+Für ein Update die App beenden und die App bzw. den entpackten Programmordner
+ersetzen. Zum Entfernen die App und die separat kopierten Programme löschen.
+Die lokal gespeicherten Ordner-Tabs und Einstellungen bleiben dabei erhalten.
+Ein über die Linux-Paketverwaltung installiertes Paket dort aktualisieren
+oder entfernen.
+
+### macOS-Paket aus dem Quellcode bauen
+
+Rust, die Tauri-CLI und die Xcode-Werkzeuge werden vorausgesetzt. Bei einem
+eigenen `CARGO_TARGET_DIR` den Release-Pfad entsprechend anpassen.
+
+```sh
+cargo build --release --locked --workspace
+cargo tauri build --bundles app
+./package-macos.sh --check target/release check-output
+```
+
+Die Prüfung nutzt eine Kopie und ein lokales Test-Repo. Jeder Lauf braucht
+einen neuen Ausgabeordner. Zum Signieren `SIGN_IDENTITY` auf die Developer-ID
+und `NOTARY_PROFILE` auf den Namen des Schlüsselbundprofils setzen.
+`./package-macos.sh --notarize target/release signed-output` übermittelt
+zuerst die signierte App und CLI, anschließend das signierte DMG an Apple.
+Das Skript prüft Tickets und Gatekeeper und legt `Gitmaster-Flash.dmg` im
+Ausgabeordner ab.
+
 ## Python-Terminal
 
 Die Python-Version benötigt Python 3.9+, Git 2.36+ und ein UTF-8-Terminal mit
