@@ -5,6 +5,10 @@
 This file records selected changes by version. For the full history, see the
 Git log.
 
+## [0.34.8]
+
+- Separate SSH aliases, reject encoded SSH authorities and compare decoded SSH paths. Improve startup file checks and comparisons of older snapshots.
+
 ## [0.34.7]
 
 - Remote checks preserve explicit SSH ports and distinguish absolute paths from

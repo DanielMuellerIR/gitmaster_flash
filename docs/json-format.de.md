@@ -101,6 +101,7 @@ nicht in Befunden.
 | `ambiguous_repo` | drift | — |
 | `only_on` | drift | —; `side` nennt die erfasste Seite |
 | `remote_missing` | drift | —; `remote` und `side` |
+| `endpoint_incomparable` | warning | Bei unterschiedlicher endpoint_identity_version sind abweichende Ziel-Fingerprints nicht vergleichbar. Die übrigen Sicherheitsfelder werden weiterhin geprüft. |
 | `remote_security` | drift | `changed_fields`, ausschließlich Config-Feldnamen |
 | `remote_branch` | drift | —; `branch`, `remote`, `side` |
 | `remote_state` | drift | `here_ahead`, `here_behind`, `there_ahead`, `there_behind` |

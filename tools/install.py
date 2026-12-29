@@ -156,7 +156,7 @@ def active_lines(content: bytes, shell: str = "bash") -> bytes:
     logical: list[bytes] = []
     pending = bytearray()
     quote: bytes | None = None
-    substitutions: list[bytes | None] = []
+    substitutions: list[tuple[bytes, bytes | None]] = []
     token_start = True
     continuation = False
     for raw_line in content.splitlines():
@@ -169,6 +169,16 @@ def active_lines(content: bytes, shell: str = "bash") -> bytes:
         i = 0
         while i < len(raw_line):
             ch = raw_line[i : i + 1]
+            if shell != "fish" and not escaped and quote in (None, b'"') and ch == b"`":
+                if substitutions and substitutions[-1][0] == ch:
+                    _, quote = substitutions.pop()
+                    token_start = False
+                else:
+                    substitutions.append((ch, quote))
+                    quote = None
+                    token_start = True
+                i += 1
+                continue
             if (
                 shell != "fish"
                 and quote in (None, b'"')
@@ -176,7 +186,7 @@ def active_lines(content: bytes, shell: str = "bash") -> bytes:
                 and raw_line[i : i + 2] == b"$("
             ):
                 # Die innere Befehlszeile hat eigene Quotes und Kommentare.
-                substitutions.append(quote)
+                substitutions.append((b")", quote))
                 quote = None
                 token_start = True
                 i += 2
@@ -238,12 +248,12 @@ def active_lines(content: bytes, shell: str = "bash") -> bytes:
             if ch == b"#" and token_start:
                 cut = i
                 break
-            if substitutions and ch == b")":
-                quote = substitutions.pop()
+            if substitutions and substitutions[-1][0] == ch == b")":
+                _, quote = substitutions.pop()
                 token_start = False
             else:
                 if substitutions and ch == b"(":
-                    substitutions.append(None)
+                    substitutions.append((b")", None))
                 token_start = ch in b" \t;|&()"
             i += 1
         # Zeilenfortsetzungen gelten nicht in Kommentaren oder einfachen/ANSI-C-Quotes;
@@ -262,7 +272,7 @@ def active_lines(content: bytes, shell: str = "bash") -> bytes:
         quote = None
         token_start = True
     if substitutions:
-        raise ValueError(g.t("linux_complex_rc"))
+        raise ValueError(g.t("install_unclosed_substitution"))
     if pending:
         logical.append(bytes(pending))
     return b"\n".join(logical)
@@ -277,7 +287,10 @@ _ASSIGNMENT_WORD = (
     rb"""(?:[^ \t\n;|&()'"\\]|\\[^\n]|'[^']*'|"(?:[^"\\]|\\.)*")*[ \t]+"""
 )
 _ALIAS_COMMAND_RE = re.compile(
-    STARTUP_COMMAND + rb"(?:" + _ASSIGNMENT_WORD + rb")*(?P<command>[A-Za-z'\"\\]+)(?=[ \t])",
+    STARTUP_COMMAND
+    + rb"(?:"
+    + _ASSIGNMENT_WORD
+    + rb"(?:(?:builtin|command)[ \t]+)*)*(?P<command>[A-Za-z'\"\\]+)(?=[ \t])",
     re.MULTILINE,
 )
 
@@ -395,14 +408,63 @@ def _parse_alias_words(content: bytes, pos: int, shell: str) -> tuple[list[str],
     return words, pos
 
 
+def _command_boundaries(content: bytes, shell: str) -> bytes:
+    """Maskiert zitierte Trenner positionsgetreu für die Suche nach Alias-Befehlen."""
+    masked = bytearray(content)
+    quote = None
+    substitutions: list[tuple[int, int | None]] = []
+    escaped = False
+    for i, char in enumerate(content):
+        if escaped:
+            escaped = False
+            if char in b";(){}&|\n":
+                masked[i] = ord("x")
+            continue
+        if char == ord("\\") and (quote != ord("'") or shell == "fish"):
+            escaped = True
+            continue
+        if quote != ord("'") and shell != "fish" and char == ord("`"):
+            if substitutions and substitutions[-1][0] == char:
+                _, quote = substitutions.pop()
+            else:
+                substitutions.append((char, quote))
+                quote = None
+            masked[i] = ord("x")
+            continue
+        if (
+            quote != ord("'")
+            and shell != "fish"
+            and i
+            and content[i - 1 : i] == b"$"
+            and char in b"({"
+        ):
+            substitutions.append((ord(")") if char == ord("(") else ord("}"), quote))
+            quote = None
+        elif substitutions and quote is None and char == substitutions[-1][0]:
+            _, quote = substitutions.pop()
+            masked[i] = ord("x")
+            continue
+        elif substitutions and quote is None and char == ord("("):
+            substitutions.append((ord(")"), None))
+        elif char in b"'\"":
+            if quote is None:
+                quote = char
+            elif quote == char:
+                quote = None
+        if substitutions or (quote and char in b";(){}&|\n"):
+            masked[i] = ord("x")
+    return bytes(masked)
+
+
 def check_alias_definitions(content: bytes, shell: str) -> None:
+    boundaries = _command_boundaries(content, shell)
     cursor = 0
     while cursor < len(content):
-        alias = _ALIAS_COMMAND_RE.search(content, cursor)
+        alias = _ALIAS_COMMAND_RE.search(boundaries, cursor)
         if alias is None:
             break
         cursor = alias.end()
-        candidate = alias["command"]
+        candidate = content[alias.start("command") : cursor]
         if candidate.translate(None, b"'\"\\") != b"alias":
             continue
         command, _ = _parse_alias_words(candidate, 0, shell)

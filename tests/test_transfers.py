@@ -1245,6 +1245,26 @@ class RemoteSecurityTests(unittest.TestCase):
                     remote = gmf_module.read_remote_configs(repo, DEFAULT_CONFIG)["origin"]
                     self.assertFalse(remote.transfer_safe)
 
+    def test_ssh_authority_and_git_path_identity(self):
+        for authority in ("git@github%2ecom", "host%3A2222", "g%69t@host"):
+            url = f"ssh://{authority}/org/repo"
+            self.assertFalse(gmf_module._argv_safe_remote_url(url))
+            with self.assertRaises(ValueError):
+                canonical_remote_target(url)
+        for fetch, push, expected in (
+            ("git@host:/x", "git@host.:/x", False),
+            ("git@github.com.:org/repo", "https://github.com/org/repo", False),
+            ("host:~/repo", "ssh://host/%7E/repo", True),
+            ("host:/~/repo", "ssh://host/~/repo", True),
+            ("host:~/repo", "ssh://host/%2F~/repo", False),
+            ("git@host:/a/b", "ssh://git@host/a%2Fb", True),
+        ):
+            with self.subTest(fetch=fetch, push=push):
+                a, b = map(canonical_remote_target, (fetch, push))
+                remote = gmf_module.RemoteConfig("origin", [fetch], [push], [a], [b])
+                self.assertEqual(remote.transfer_safe, expected)
+                self.assertEqual(a.fingerprint == b.fingerprint, expected)
+
     def test_an_option_like_address_never_counts_as_argv_safe(self):
         """Eine Adresse mit fuehrendem "-" liest Git als Option."""
         for url in ("--upload-pack=/bin/sh", "-oProxyCommand=x", "-"):

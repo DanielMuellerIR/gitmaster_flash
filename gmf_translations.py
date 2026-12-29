@@ -289,6 +289,10 @@ TR = {
         "en": "DRIFT  {rel}: {field} is {va} {a}, {vb} {b}",
         "de": "DRIFT  {rel}: {field} {a}={va}, {b}={vb}",
     },
+    "diff_endpoint_incomparable": {
+        "en": "! {rel}: endpoint fingerprints for {r} use different formats",
+        "de": "! {rel}: Ziel-Fingerprints für {r} verwenden unterschiedliche Formate",
+    },
     "diff_remote_security": {
         "en": "DRIFT  {rel}: security/endpoint identity for {r} differs",
         "de": "DRIFT  {rel}: Sicherheit/Ziel-Identität für {r} unterscheidet sich",
@@ -864,6 +868,10 @@ TR = {
     "linux_dependencies": {
         "en": "Requires Python 3.9+ with curses, Git 2.36+ and {shell}.",
         "de": "Benötigt Python 3.9+ mit curses, Git 2.36+ und {shell}.",
+    },
+    "install_unclosed_substitution": {
+        "en": "Unclosed shell substitution in startup file. Registration refused.",
+        "de": "Nicht abgeschlossene Ersetzung in der Startdatei. Registrierung abgelehnt.",
     },
     "linux_complex_rc": {
         "en": "Startup file contains << syntax; automatic registration refused. Keep it unchanged and configure the wrapper manually.",

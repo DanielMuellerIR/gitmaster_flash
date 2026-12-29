@@ -1,9 +1,9 @@
 import errno
 import os
 import queue
+import selectors
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -966,15 +966,22 @@ class GitCancelTests(unittest.TestCase):
         # startet — genau die Konstellation git + ssh.
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
-        pid_file = Path(work.name) / "child.pid"
+        fifo = Path(work.name) / "child-status"
+        os.mkfifo(fifo)
+        reader = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, reader)
+        events = selectors.DefaultSelector()
+        self.addCleanup(events.close)
+        events.register(reader, selectors.EVENT_READ)
+        child = (
+            "import os, sys, time; "
+            "fd = os.open(sys.argv[1], os.O_WRONLY); "
+            "os.write(fd, b'1'); time.sleep(60)"
+        )
         script = (
-            "from pathlib import Path\n"
-            "import subprocess, sys, time\n"
-            "child = subprocess.Popen(['/bin/sleep', '60'])\n"
-            "temporary = Path(sys.argv[1] + '.tmp')\n"
-            "temporary.write_text(str(child.pid))\n"
-            "temporary.rename(sys.argv[1])\n"
-            "time.sleep(60)\n"
+            "import subprocess, sys, time; "
+            "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]]); "
+            "time.sleep(60)"
         )
         started = threading.Event()
         result = {}
@@ -984,7 +991,7 @@ class GitCancelTests(unittest.TestCase):
             try:
                 result["run"] = self.scope.call(
                     gmf_module._run_process_group,
-                    [sys.executable, "-c", script, str(pid_file)],
+                    [sys.executable, "-c", script, child, str(fifo)],
                     stdin=subprocess.DEVNULL,
                     timeout=60,
                 )
@@ -994,28 +1001,24 @@ class GitCancelTests(unittest.TestCase):
         worker = threading.Thread(target=call, daemon=True)
         worker.start()
         started.wait(5)
-        # Warten, bis der Prozess wirklich registriert ist.
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and not pid_file.exists():
-            time.sleep(0.02)
-        self.assertTrue(pid_file.exists(), "Das Enkelkind wurde nicht gestartet")
+        self.assertTrue(events.select(5), "Das Enkelkind wurde nicht gestartet")
+        self.assertEqual(os.read(reader, 1), b"1")
 
         self.scope.cancel()
         worker.join(timeout=10)
         self.assertFalse(worker.is_alive(), "Der Aufruf haengt trotz Abbruch")
         self.assertIsInstance(result.get("error"), gmf_module.GitCancelled)
-        # Das Enkelkind darf den Abbruch nicht überleben.
-        grandchild = int(pid_file.read_text())
+        # Nur das Enkelkind besitzt das Schreibende. EOF kommt schon vor wait().
+        # kqueue meldet FIFO-EOF nicht auf jeder macOS-Version als Leseereignis.
         deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
+        while True:
             try:
-                os.kill(grandchild, 0)
-            except OSError:
+                self.assertEqual(os.read(reader, 1), b"")
                 break
-            time.sleep(0.05)
-        else:
-            os.kill(grandchild, signal.SIGKILL)
-            self.fail("Enkelkind hat den Abbruch ueberlebt")
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    self.fail("Enkelkind hat den Abbruch ueberlebt")
+                time.sleep(0.05)
 
     def test_after_a_cancel_no_new_process_is_started_at_all(self):
         self.scope.cancel()

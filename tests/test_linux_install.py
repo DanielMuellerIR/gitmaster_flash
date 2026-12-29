@@ -105,6 +105,13 @@ raise SystemExit(int(os.environ.get('GMF_TEST_RC', '0')))
             b'x="$(printf \'%s\' " #")"; alias source=echo\n',
             b"\\alias gmf=echo\n",
             b"FOO=1 alias gmf=echo\n",
+            b"FOO=1 builtin alias gmf=echo\n",
+            b"builtin alias gmf=echo\n",
+            b"command alias gmf=echo\n",
+            b"""echo "$(echo "don't")"; alias gmf=echo\n""",
+            b"""echo "`echo "don't"`"; alias gmf=echo\n""",
+            b'FOO="${x:-"one two"}" alias gmf=echo\n',
+            b"echo note; 'alias' gmf=echo\n",
             b'FOO="one two" a"li"as gmf=echo\n',
         ):
             with self.subTest(content=content), self.assertRaises(ValueError):
@@ -118,6 +125,10 @@ raise SystemExit(int(os.environ.get('GMF_TEST_RC', '0')))
         self.assertIsNone(installer.check_zshrc(definition + b"\n", wrapper, legacy))
         with self.assertRaises(ValueError):
             installer.check_zshrc(definition + b" gmf=echo\n", wrapper, legacy)
+
+    def test_quoted_separators_and_backtick_arguments_are_inert(self):
+        installer.check_bashrc(b"""echo "note; 'alias' gmf=echo"\n""", None)
+        installer.check_bashrc(b"""x="`printf '%s' '$('`"\n""", None)
 
     def test_alias_values_are_not_mistaken_for_shell_definitions(self):
         rc = self.home / ".bashrc"

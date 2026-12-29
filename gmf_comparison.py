@@ -78,6 +78,7 @@ FINDING_CATEGORIES = {
     "only_on": "drift",
     "remote_missing": "drift",
     "remote_security": "drift",
+    "endpoint_incomparable": "warning",
     "remote_branch": "drift",
     "remote_state": "drift",
     "sync_even": "sync",
@@ -273,15 +274,17 @@ def _match_wrapper(template: str, pattern: re.Pattern[str], text: str) -> dict[s
         if close_brace == "}" and field_name != "err" and separator and text.startswith(prefix):
             body = text[len(prefix) :]
             separators = body.count(separator)
-            # Jede mögliche Trennstelle prüft den restlichen Text erneut.
-            # Begrenzen, bevor lange Teiltexte kopiert und gehasht werden.
-            if separators > 32 or separators * len(body) > 1024 * 1024:
-                return None
+            # Nur tatsächlich geprüfte Endstücke zählen. Ein eindeutiger
+            # Fehler ganz rechts bleibt auch bei langen Pfaden erkennbar.
+            remaining = 1024 * 1024
             search_end = len(body)
-            while True:
+            for _ in range(32):
                 idx = body.rfind(separator, 0, search_end)
                 if idx <= 0:
                     break
+                remaining -= len(body) - idx - len(separator)
+                if remaining < 0:
+                    return None
                 candidate_err = body[idx + len(separator) :]
                 if candidate_err and _is_known_leaf_error(candidate_err):
                     return {field_name: body[:idx], "err": candidate_err}
@@ -430,6 +433,7 @@ def _compare_remotes(
     *,
     same_branch: bool,
     head_differs: bool,
+    comparable_endpoints: bool,
 ) -> list[dict]:
     findings = []
     here_remotes, there_remotes = _remotes_by_name(here), _remotes_by_name(there)
@@ -453,6 +457,13 @@ def _compare_remotes(
     for name in common:
         here_remote, there_remote = here_remotes[name], there_remotes[name]
         changed_fields = _remote_security_changes(here_remote, there_remote, same_branch)
+        if not comparable_endpoints:
+            comparable = [
+                k for k in changed_fields if k not in ("fetch_fingerprints", "push_fingerprints")
+            ]
+            if comparable != changed_fields:
+                findings.append(make_finding("endpoint_incomparable", repo=rel, remote=name))
+            changed_fields = comparable
         if changed_fields:
             findings.append(
                 make_finding(
@@ -790,6 +801,13 @@ def _graph_measurement_valid(repo: object) -> bool:
     )
 
 
+def _endpoint_version(snapshot: dict) -> object:
+    # Die erste Änderung der SSH-Identität war nur an der Produktversion erkennbar.
+    return snapshot.get(
+        "endpoint_identity_version", 2 if snapshot.get("version") == "0.34.7" else 1
+    )
+
+
 def diff_findings(
     here: dict, there: dict, here_name: str, there_name: str, *, translate: Callable[..., str]
 ) -> list[dict]:
@@ -863,6 +881,7 @@ def diff_findings(
                 there_at,
                 same_branch=same_branch,
                 head_differs=head_differs,
+                comparable_endpoints=_endpoint_version(here) == _endpoint_version(there),
             )
         )
         if graph_valid:

@@ -53,10 +53,14 @@ class DiffTests(unittest.TestCase):
         text = "cannot lock index.lock" + ": x" * 20_000
         here = _side(repos=(_repo("demo", error=text),))
         there = _side(repos=(_repo("demo", error=text + " changed"),))
-        with patch("gmf_comparison._is_known_leaf_error") as known_error:
+        with patch("gmf_comparison._is_known_leaf_error", return_value=False) as known_error:
             self.assertEqual(diff_status(here, here, "here", "there"), [])
             self.assertEqual(len(diff_status(here, there, "here", "there")), 1)
-        known_error.assert_not_called()
+        # Auch die Lokalisierung eines Befunds kann den Text erneut zerlegen.
+        # Pro Zerlegung kommen nur die letzten 32 Trennstellen infrage.
+        self.assertTrue(known_error.called)
+        for call in known_error.call_args_list:
+            self.assertLess(call.args[0].count(": "), 32)
 
     def test_identical_means_no_output(self):
         s = [_repo("a", remotes=[("origin", 0, 0)])]
@@ -295,6 +299,30 @@ class DiffTests(unittest.TestCase):
         b["remotes"][0]["fetch_fingerprint"] = "bbb"
         out = diff_status(_side(repos=[a]), _side(repos=[b]), "here", "there")
         self.assertTrue(any("security/endpoint" in line for line in out))
+
+    def test_legacy_endpoint_formats_keep_other_security_checks(self):
+        a = _repo("x", remotes=[("origin", 0, 0, True)])
+        b = _repo("x", remotes=[("origin", 0, 0, True)])
+        a["remotes"][0]["fetch_fingerprint"] = "aaa"
+        b["remotes"][0]["fetch_fingerprint"] = "bbb"
+        left, right = _side("0.34.6", [a]), _side("0.34.7", [b])
+        out = diff_status(left, right, "here", "there")
+        self.assertTrue(any("different formats" in line for line in out))
+        self.assertFalse(any("security/endpoint" in line for line in out))
+        b["remotes"][0]["push_url_safe"] = False
+        out = diff_status(left, right, "here", "there")
+        self.assertTrue(any("security/endpoint" in line for line in out))
+
+    def test_localized_error_with_repeated_separators(self):
+        path = "a kann nicht aufgelöst werden: x/" * 64
+        a = _repo(
+            "x",
+            error=f"Topologie-Pfad {path} kann nicht aufgelöst werden: zu viele symbolische Links",
+        )
+        b = _repo(
+            "x", error=f"cannot resolve topology path {path}: too many levels of symbolic links"
+        )
+        self.assertFalse(diff_status(_side(repos=[a]), _side(repos=[b]), "here", "there"))
 
     def test_all_fetch_fingerprints_are_compared(self):
         a = _repo("x", remotes=[("origin", 0, 0, True)])

@@ -111,7 +111,7 @@ from gmf_text import (  # noqa: E402
 from gmf_translations import TR  # noqa: E402
 from gmf_translations import operation_label as localized_operation_label  # noqa: E402
 
-__version__ = "0.34.7"
+__version__ = "0.34.8"
 JSON_SCHEMA_VERSION = 1
 DIFF_MODES = ("combined", "staged", "unstaged")
 MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
@@ -854,6 +854,7 @@ class RemoteTarget:
     # (Review-Fund 2026-09-03). `host` nennt seither nur noch echte Hosts und
     # bleibt bei Pfad-Remotes leer.
     is_local: bool = False
+    transfer_key: str = field(default="", repr=False)
 
     @property
     def is_github(self) -> bool:
@@ -886,7 +887,8 @@ class RemoteConfig:
             and not self.push_invalid_reason
             and len(self.fetch_targets) == 1
             and len(self.push_targets) == 1
-            and self.fetch_targets[0] == self.push_targets[0]
+            and bool(self.fetch_targets[0].transfer_key)
+            and self.fetch_targets[0].transfer_key == self.push_targets[0].transfer_key
         )
 
 
@@ -3843,8 +3845,17 @@ def _parse_remote_address(raw: str) -> _RemoteAddress:
             # Ungültige Ports früh zentral ablehnen, damit Zielidentität, Anzeige
             # und argv-Prüfung nicht auseinanderlaufen.
             port = parsed.port
-            if scheme in _SSH_URL_SCHEMES and port == 0:
-                raise ValueError("invalid SSH remote port")
+            if scheme in _SSH_URL_SCHEMES:
+                # Git dekodiert die Autorität vor der Übergabe an SSH.
+                if port == 0 or "%" in parsed.netloc:
+                    raise ValueError("invalid SSH remote authority")
+                # SSH-Konfiguration kann die genaue Hostschreibweise auswerten.
+                authority = parsed.netloc.rsplit("@", 1)[-1]
+                hostname = (
+                    authority.split("]", 1)[0][1:]
+                    if authority.startswith("[")
+                    else authority.split(":", 1)[0]
+                )
             return _RemoteAddress("url", host=hostname, port=port, url=parsed)
         return _RemoteAddress("url", url=parsed)
     host_prefix, colon, _ = raw.partition(":")
@@ -3933,7 +3944,7 @@ def canonical_remote_target(url: str, repo: Path | None = None) -> RemoteTarget:
         # virtuellen Repositorypfad wie HTTPS.
         github_ssh = (
             ssh
-            and host == "github.com"
+            and address.host == "github.com"
             and user == "git"
             and port is None
             and re.fullmatch(r"/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+", repo_id) is not None
@@ -3945,13 +3956,15 @@ def canonical_remote_target(url: str, repo: Path | None = None) -> RemoteTarget:
             ssh_path = path
             if address.url is not None:
                 ssh_path = os.fsdecode(urllib.parse.unquote_to_bytes(address.url.path))
-            identity = ["ssh", host, port, user, ssh_path]
+            if ssh_path.startswith("/~"):
+                ssh_path = ssh_path[1:]
+            identity = ["ssh", address.host, port, user, ssh_path]
         else:
             default_port = {"https": 443, "http": 80, "git": 9418}.get(scheme)
             identity = ["network", host, None if port == default_port else port, "", repo_id]
         canonical = json.dumps(identity, separators=(",", ":"))
     fingerprint = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:20]
-    return RemoteTarget(host, repo_id, fingerprint, is_local)
+    return RemoteTarget(host, repo_id, fingerprint, is_local, canonical)
 
 
 def _effective_remote_urls(
@@ -6718,6 +6731,7 @@ def make_snapshot(
     payload = {
         "schema_version": JSON_SCHEMA_VERSION,
         "version": __version__,
+        "endpoint_identity_version": 3,
         "generated_at": utc_now(),
         "root": terminal_text(root),
         "repos": [status_dict(status) for status in statuses],

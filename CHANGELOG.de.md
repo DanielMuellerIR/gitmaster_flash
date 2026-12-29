@@ -5,6 +5,10 @@
 Diese Datei fasst ausgewählte Änderungen nach Version zusammen. Der vollständige
 Verlauf steht im Git-Log.
 
+## [0.34.8]
+
+- SSH-Aliase trennen, kodierte SSH-Autoritäten ablehnen und dekodierte SSH-Pfade vergleichen. Startdateien und ältere Snapshots genauer prüfen.
+
 ## [0.34.7]
 
 - Die Remote-Prüfung berücksichtigt explizite SSH-Ports und unterscheidet absolute

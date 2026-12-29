@@ -97,6 +97,7 @@ scripts should use the other fields. `category` is `drift`, `sync`, `local` or
 | `ambiguous_repo` | drift | — |
 | `only_on` | drift | —; `side` identifies the observed side |
 | `remote_missing` | drift | —; `remote` and `side` |
+| `endpoint_incomparable` | warning | Different endpoint_identity_version values make changed endpoint fingerprints incomparable. Other security fields are still checked. |
 | `remote_security` | drift | `changed_fields`, configuration field names only |
 | `remote_branch` | drift | —; `branch`, `remote`, `side` |
 | `remote_state` | drift | `here_ahead`, `here_behind`, `there_ahead`, `there_behind` |
