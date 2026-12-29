@@ -111,6 +111,7 @@ Das [JSON-Format](docs/json-format.de.md) dokumentiert Snapshots und Befunde.
 
 ## Einstellungen und Entwicklung
 
+- Der [Desktop-Entwurf und Entwicklungsplan](docs/desktop.de.md) zeigt die geplante Oberfläche für macOS, Linux und Windows. Zum Ausprobieren `desktop/index.html` lokal im Browser öffnen.
 - Die [Konfiguration](docs/configuration.de.md) führt alle Einstellungen auf und erklärt die Auswahl von Remotes und Apps.
 - Die [Laufzeitprüfungen](docs/runtime-support.de.md) nennen geprüfte Python- und Git-Kombinationen und zeigen, wie sich die Prüfungen wiederholen lassen.
 - [Architektur und Entwicklung](docs/architecture.de.md) beschreibt Tests, Demo-Bilder und Quellarchive.
@@ -124,4 +125,5 @@ Eine Anspielung auf Grandmaster Flash und seine schnellen Wechsel zwischen Schal
 
 Gitmaster Flash steht unter der [WTFPL](LICENSE). Das Quellarchiv enthält
 eigenen Code, Tests und Dokumentation. Git, Python und curses kommen vom
-System.
+System. Die Schriften Geist und Geist Mono im Desktop-Entwurf stehen unter
+der [SIL Open Font License 1.1](desktop/fonts/Geist-OFL.txt).

@@ -108,6 +108,7 @@ The [JSON format](docs/json-format.md) describes snapshots and findings.
 
 ## Configuration and development
 
+- The [desktop preview and development plan](docs/desktop.md) covers macOS, Linux and Windows. Open `desktop/index.html` locally in a browser to try it.
 - [Configuration](docs/configuration.md) lists all settings and explains the remote and app selectors.
 - [Runtime support](docs/runtime-support.md) records tested Python and Git combinations and shows how to repeat the checks.
 - [Architecture and development](docs/architecture.md) covers tests, demo images and source releases.
@@ -121,4 +122,5 @@ A nod to Grandmaster Flash and the quick cuts between records.
 
 Gitmaster Flash uses the [WTFPL](LICENSE). The source archive includes
 its own code, tests and documentation. Git, Python and curses come from
-the system.
+the system. The desktop preview includes Geist and Geist Mono under the
+[SIL Open Font License 1.1](desktop/fonts/Geist-OFL.txt).
