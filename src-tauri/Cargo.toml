@@ -1,0 +1,18 @@
+[package]
+name = "gitmaster-flash"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+gmf-core.workspace = true
+tauri = { version = "2", features = [] }
+rfd = "0.18"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

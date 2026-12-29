@@ -11,6 +11,10 @@ Die Liste zeigt lokale Änderungen, Stashes, Branches und den Remote-Status.
 Das ausgewählte Repository lässt sich direkt prüfen und bearbeiten.
 Gitmaster Flash verwendet die Python-Standardbibliothek und Git.
 
+**Neu in Entwicklung** ist der [lokale Lesemodus in Rust](docs/desktop.de.md)
+für macOS, Linux und Windows. Tauri-App und Terminal teilen sich den Scan.
+Die bisherige Version bleibt für Übertragungen und bestehende Skripte verfügbar.
+
 ![Kompakte Repo-Liste mit dem Befehlsprotokoll darunter](docs/compact.de.svg)
 
 ## Schnellstart
@@ -111,7 +115,7 @@ Das [JSON-Format](docs/json-format.de.md) dokumentiert Snapshots und Befunde.
 
 ## Einstellungen und Entwicklung
 
-- Der [Desktop-Entwurf und Entwicklungsplan](docs/desktop.de.md) zeigt die geplante Oberfläche für macOS, Linux und Windows. Zum Ausprobieren `desktop/index.html` lokal im Browser öffnen.
+- [Desktop und Rust-CLI](docs/desktop.de.md) erklärt den Start, die aktuelle Funktionsauswahl und den Entwicklungsplan. Die Offline-Demo öffnet sich über `desktop/index.html`.
 - Die [Konfiguration](docs/configuration.de.md) führt alle Einstellungen auf und erklärt die Auswahl von Remotes und Apps.
 - Die [Laufzeitprüfungen](docs/runtime-support.de.md) nennen geprüfte Python- und Git-Kombinationen und zeigen, wie sich die Prüfungen wiederholen lassen.
 - [Architektur und Entwicklung](docs/architecture.de.md) beschreibt Tests, Demo-Bilder und Quellarchive.

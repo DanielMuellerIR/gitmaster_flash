@@ -1,4 +1,4 @@
-# Desktop-Entwurf und Entwicklungsplan
+# Desktop und Rust-CLI
 
 [English](desktop.md) · [Deutsch](desktop.de.md) · [Übersicht](../README.de.md)
 
@@ -7,6 +7,80 @@ Windows. Die grafische Übersicht wird der wichtigste Einstieg für die täglich
 Arbeit. Die interaktive Terminalansicht, die Shell-Funktion und die skriptfähige
 CLI bleiben erhalten. Im Mittelpunkt stehen die schnelle Orientierung, leicht
 auffindbare Aktionen und die Prüfung mehrerer GitHub-Veröffentlichungen.
+
+## Rust-Version starten
+
+Die Tauri-App und `gmf-rs` verwenden den gemeinsamen Scanner aus
+[`gmf-core`](../crates/gmf-core/src/lib.rs). Beide laufen unabhängig von
+Python. Für die Entwicklung braucht man Git, Rust mit Cargo und für das
+Fenster zusätzlich die [Tauri-Systempakete](https://v2.tauri.app/start/prerequisites/).
+Die Oberfläche lädt alle Ressourcen lokal. Es gibt keinen Node-Buildschritt.
+
+Im Projektverzeichnis ausführen und `.` bei Bedarf durch den Projektordner ersetzen.
+
+```sh
+cargo run --locked -p gitmaster-flash -- .
+cargo run --locked -p gmf-cli -- .
+cargo run --locked -p gmf-cli -- --list --view publish .
+cargo run --locked -p gmf-cli -- --json --filter example .
+```
+
+**Desktop.** Ohne Pfad startet die App mit der Ordnerwahl. Ein Klick auf
+den Ordnernamen oder ⌘O bzw. Strg+O wechselt den Ordner. Zuerst erscheinen
+die Namen, dann der lokale Arbeitsstand und schließlich die gespeicherten
+Remote-Stände. Mit **N** neu einlesen. Dabei bleiben Suche, Favoriten und
+das ausgewählte Repo nach Möglichkeit erhalten. Die GitHub-Mehrfachauswahl
+wird zurückgesetzt. Abbrechen verwirft den begonnenen Scan. Geänderte
+versionierte Dateien öffnen einen Diff mit getrennten Bereichen für
+vorgemerkte und übrige Änderungen. Bei unversionierten Dateien erscheint
+nur der Name. Die Vorschau begrenzt jeden Bereich auf 512 KiB und 4.000
+Zeilen. Sprache und Farbschema bleiben lokal gespeichert. Die Paletten
+stehen in [theme.css](../desktop/theme.css). Das [Original-Icon](gitmaster-flash.png)
+liefert die Motive für die App- und Fenstericons.
+
+**Terminal.** Bei interaktiver Ein- und Ausgabe öffnet sich die Ratatui-Ansicht.
+Mit ↑ und ↓ ein Repo auswählen, mit Enter die Details anzeigen, mit Esc
+zurückgehen. Leertaste oder `?` öffnet die Aktionssuche. „Stash“ oder
+„GitHub“ eintippen und mit Enter bestätigen. `/` filtert nach Repo oder Branch.
+`Q` beendet die Ansicht. `--interactive` verlangt ein Terminal. `--list` oder
+eine Umleitung gibt eine Tabelle aus. M, D, U und C stehen für geändert,
+gelöscht, unversioniert und Konflikt. Ein Ausrufezeichen kennzeichnet eine
+unvollständige Prüfung. Die Pfeile zählen ausgehende und eingehende Commits.
+
+**Skripte.** `--json` liefert das eigene Format `gmf.local.v1` mit relativen
+Anzeigenamen, lokalen Messwerten, Branches und Remote-Vergleichen.
+`localMs` und `elapsedMs` messen ab Scanbeginn. `--filter` sucht im relativen
+Pfad. Mögliche Ansichten sind `all`, `changes`, `access`, `github`, `publish`
+und `stash`. `--lang de` oder `--lang en` wählt die Ausgabesprache. Bei
+Listen und JSON bedeutet Exit-Code 0 eine erfolgreiche Prüfung der
+angezeigten Repos, 1 mindestens ein Prüfproblem und 2 einen Aufruf-,
+Konfigurations-, Ordner- oder Ausgabefehler. Das bisherige
+[JSON-Schema](json-format.de.md) und die Shell-Funktion bleiben bei Python.
+
+**Grenzen.** Nur vertrauenswürdige Arbeitskopien öffnen. Das installierte
+Git kann z. B. konfigurierte Dateifilter ausführen. Die App startet keinen
+Fetch, Push, Commit oder externen Diff- bzw. Textconv-Treiber. Der Vergleich
+nutzt gleichnamige lokale Tracking-Refs mit Standardzuordnung. Fehlende
+lokale Daten sagen nichts über die aktuelle Erreichbarkeit des Servers aus.
+URL-Umschreibungen, abweichende Zuordnungen und manche flachen Klone führen
+zu Prüfhinweisen. Es gibt keine Freigabe zur Übertragung. Die vollständige
+Branch-Abdeckung, Worktree- und Submodulanalyse sowie der Rechnervergleich
+bleiben vorerst in Python. Unter Windows wird ein Git-Prozess direkt nach
+dem Start einem Job zugeordnet. Bereits vorher gestartete Kinder können
+sich einem Abbruch entziehen.
+
+Aus `~/.config/gitmaster_flash/config.json` liest der Kern `skip_dirs`,
+`sync_remote_names`, `sync_remote_hosts`, `publication_excludes` und
+`git_timeout` (1–120 Sekunden). Ohne Datei gelten die Standardwerte.
+Die Rust-Version schreibt diese Datei nicht.
+
+**Prüfen.** `cargo test --locked` prüft den Scan und die CLI mit temporären
+Git-Repos. `cargo test --workspace --locked` und `cargo build --workspace --locked`
+beziehen Tauri ein. In einer grafischen Sitzung prüft
+`cargo run --locked -p gitmaster-flash -- --smoke-test .` die eingebettete
+Oberfläche mit mindestens einem lesbaren Repo in einem unsichtbaren Fenster.
+Diesen Test auf jeder Zielplattform ausführen. Ein lokaler Entwicklungsbuild
+enthält weder einen Installer noch eine Freigabe zur Veröffentlichung.
 
 ## Den Entwurf ausprobieren
 
@@ -109,7 +183,7 @@ sind ein möglicher späterer, eigener Prüfbereich.
 | Teil | Ziel |
 |---|---|
 | Rust-Kern | GUI-freie Bibliothek für Scan, Vergleiche, Aufträge, Abbruch, Aktionsplan, Freigaben und Git-Aufrufe |
-| Desktop | Tauri 2 mit gemeinsamem TypeScript, HTML und CSS. Plattformabhängige Integration an den Rändern |
+| Desktop | Tauri 2 mit gemeinsamem JavaScript, HTML und CSS. Plattformabhängige Integration an den Rändern |
 | Terminal | Ratatui und Crossterm für die interaktive Ansicht, Clap für die CLI, Serde für JSON |
 | Git | Installiertes Git über einen nicht interaktiven Adapter mit Zeitgrenzen, Prozessbesitz und redigiertem Protokoll |
 | Übergang | Python als Referenz für Tests und zunächst als übertragbarer SSH-Helfer |

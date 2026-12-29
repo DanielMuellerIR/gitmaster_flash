@@ -5,7 +5,10 @@ const app = $('#app'), modal = $('#modal');
 const embedded = $('#snapshot').textContent.trim();
 const personal = embedded.startsWith('{') ? JSON.parse(embedded) : null;
 const demo = demoData();
-let source = personal || demo;
+const native = window.__TAURI__?.core;
+let source = native ? {root:'',repos:[],phase:'empty'} : personal || demo;
+let scanning = false, scanError = '', smoke = false;
+const waiting = () => source.phase==='names' || source.phase==='local';
 let lang = 'de', view = 'all', query = '', sort = '', direction = 1, tab = 'overview';
 let active = 0, selected = new Set(), favorites = new Set(), page = '';
 const narrow = matchMedia('(max-width: 1080px)');
@@ -16,6 +19,7 @@ const TR = (de, en) => lang === 'de' ? de : en;
 const escape = text => String(text ?? '').replace(/[&<>"']/g,
   ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
 const paths = {
+  refresh: 'M20 6v5h-5M4 18v-5h5M5 8a8 8 0 0 1 15 3M4 13a8 8 0 0 0 15 3',
   repo: 'M6 3h13v14H6a3 3 0 0 0 0 6h13v-3 M3 20V6a3 3 0 0 1 3-3 M8 7h6 M8 10h3',
   folder: 'M3 19V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1ZM3 10h18',
   branch: 'M6 3v12 M6 21a3 3 0 1 0 0-6 3 3 0 1 0 0 6ZM18 9a3 3 0 1 0 0-6 3 3 0 1 0 0 6ZM18 9c0 6-9 2-11 6',
@@ -50,7 +54,7 @@ const paths = {
 function icon(name, size = 17) {
   return `<svg class="icon ${name}" viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
 }
-const logo = '<svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#5058eb"/><path d="M17 4 7 18h7l-1 10 12-15h-8l3-9Z" fill="white"/></svg>';
+const logo = '<img width="34" height="34" alt="" src="icon.png">';
 function button(id, image, name, compact = false, extra = '') {
   return `<button data-action="${id}" title="${name}" aria-label="${name}" class="${compact ? 'square' : ''} ${extra}">${icon(image)}${compact ? '' : name}</button>`;
 }
@@ -64,7 +68,7 @@ const when = () => source.demo ? TR('Demodaten', 'Sample data') :
 function categories() {
   return [
     ['all', 'grid', TR('Alle Repositories','All repositories'), () => true],
-    ['local','edit', TR('Änderungen','Changes'), edited],
+    ['local','edit', TR('Änderungen','Changes'), r=>edited(r) || (native && r.stashes)],
     ['conflict','alert', TR('Konflikte','Conflicts'), r => r.conflicts],
     ['stash','box', 'Stashes', r => r.stashes],
     ['errors','info', TR('Prüfprobleme','Inspection issues'), r => r.access],
@@ -104,7 +108,7 @@ function header() {
     <div class="brand">${logo}<strong>Gitmaster Flash</strong></div>
     <div class="tools">
       ${button('sidebar','sidebar',TR('Navigation umschalten','Toggle navigation'),true)}
-      <button data-action="source" class="location">${icon('folder')}<span>${escape(source.root)}</span>${icon('chevron',14)}</button>
+      <button data-action="source" class="location" title="${native?TR('Ordner öffnen','Open folder'):TR('Datenquelle','Data source')}">${icon('folder')}<span>${escape(source.root || TR('Ordner öffnen…','Open folder…'))}</span>${icon('chevron',14)}</button>
       <label class="search">${icon('search')}<input type="search" autocomplete="off" placeholder="${TR('Repo oder Branch suchen','Search repo or branch')}" aria-label="${TR('Suchen','Search')}" value="${escape(query)}"><kbd>${key}F</kbd></label>
       <button data-action="actions" class="palette" aria-label="${TR('Aktionen','Actions')}">${icon('command',15)}<span>${TR('Aktionen','Actions')}</span><kbd>${key}K</kbd></button>
       ${button('theme',document.body.classList.contains('dark')?'sun':'moon',TR('Farbschema wechseln','Toggle theme'),true)}
@@ -136,6 +140,8 @@ function badge(r, list, verbose = false) {
   function tag(label, tone, shape, tip = label) {
     return `<span class="badge ${tone}" title="${escape(tip)}">${shape ? icon(shape,14) : ''}${label===''? `<span class="sr-only">${escape(tip)}</span>`:escape(label)}</span>`;
   }
+  if (waiting()) return tag('…','dim','',TR('Wird geprüft','Checking'));
+  if (!list.length && r.access && !r.remotes.length) return tag('?','red','info',TR('Prüfung fehlgeschlagen','Check failed'));
   if (!list.length) return tag('—','dim','',TR('Kein Ziel','No target'));
   if (r.unknown || list.some(m=>m.error)) return tag(TR('Prüfen','Review'),'red','alert');
   if (list.length !== 1) return tag(TR('Mehrere','Multiple'),'orange','alert');
@@ -148,12 +154,13 @@ function badge(r, list, verbose = false) {
   if (m.ahead || m.behind) {
     const hint = m.ahead ? TR('voraus','ahead') : TR('zurück','behind');
     const title = (m.ahead || m.behind)+' '+hint;
-    return tag(verbose ? title : m.ahead || m.behind, m.ahead?'blue':'orange', m.ahead?'up':'down',title);
+    return tag(verbose ? title : m.ahead || m.behind, m.ahead?'accent':'orange', m.ahead?'up':'down',title);
   }
   if (m.public) return tag(m.different ? TR('Ungleich','Different') : '?','orange','info');
   return tag(verbose ? TR('Synchron','In sync') : '','green','circle',TR('Synchron','In sync'));
 }
 function state(r) {
+  if (source.phase==='names') return ['dim',TR('Wird gelesen…','Reading…'),'clock'];
   if (r.unknown) return ['red',TR('Unbekannt','Unknown'),'info'];
   if (r.conflicts) return ['red',r.conflicts+' '+(r.conflicts===1?TR('Konflikt','conflict'):TR('Konflikte','conflicts')),'alert'];
   if (r.operation) return ['orange',r.operation,'clock'];
@@ -172,6 +179,7 @@ function heading(rows) {
     <span class="counter">${rows.length}</span></div>
     <div class="actions">
       ${pending ? `<button class="primary" data-action="preview" ${selected.size?'':'disabled'}>${icon('eye')}${TR('Vorschau','Preview')} (${selected.size})</button>` : ''}
+      ${native && source.root ? button('refresh','refresh',TR('Lokal neu einlesen','Refresh local state'),true,'outlined') : ''}
       ${button('density', app.classList.contains('dense')?'normal':'compact',TR('Zeilenhöhe ändern','Change row height'),true,'outlined')}
     </div>`;
 }
@@ -179,6 +187,16 @@ function checkLabel() {
   return TR('Sichtbare Repos auswählen','Select visible repos');
 }
 function table(rows) {
+  if (native && !source.repos.length) {
+    const empty = source.phase==='empty';
+    $('#listing').innerHTML = `<div class="empty welcome">${logo}
+      <h2>${scanning ? TR('Lese Ordner…','Reading folder…') : empty ? TR('Projektordner öffnen','Open a project folder') : TR('Keine Repositories gefunden','No repositories found')}</h2>
+      <p>${TR('Wähle ein Git-Repository oder einen Ordner mit mehreren Projekten. Gitmaster Flash liest den lokalen Stand ohne Fetch oder Push.',
+        'Choose a Git repository or a folder of projects. Gitmaster Flash reads local data without fetching or pushing.')}</p>
+      ${button('source','folder',TR('Ordner öffnen…','Open folder…'),false,'primary')}</div>`;
+    $('#summary').innerHTML = nativeStatus();
+    return;
+  }
   const pending = view === 'publish';
   const columns = [['name',TR('Repository','Repository')],['branch','Branch'],['local',TR('Lokal','Local')],['sync','Sync'],['github','GitHub']];
   const all = pending && rows.length && rows.every(i => selected.has(i));
@@ -205,12 +223,12 @@ function table(rows) {
   const n = rows.filter(i=>source.repos[i].review).length;
   $('#summary').innerHTML = `<span>${rows.length} ${TR('von','of')} ${source.repos.length} · ${n} ${TR('zu prüfen','to review')}</span>
     ${pending && selected.size ? `<button data-action="clear">${TR('Auswahl löschen','Clear selection')}</button>`:''}
-    <button data-action="source">${icon('clock',14)} ${TR('Vorschau','Preview')} · ${when()}</button>`;
+    ${native ? nativeStatus() : `<button data-action="source">${icon('clock',14)} ${TR('Vorschau','Preview')} · ${when()}</button>`}`;
 }
 function fileList(r, limit) {
   const labels = {C:TR('Konflikt','Conflict'), D:TR('Gelöscht','Deleted'), U:TR('Neu','New'), M:TR('Geändert','Modified')};
   const items = r.files.slice(0,limit).map(([code,path],i) => {
-    const diff = r.diffs?.[i];
+    const diff = r.diffs?.[i] || (native && code!=='U' && !waiting());
     return `<button class="fileitem" title="${escape(path)}" data-action="file" data-id="${i}">
       ${icon('file',16)}<span>${escape(path)}</span>
       <b class="${code==='U'?'green':code==='M'?'orange':'red'}" title="${labels[code]}">${code}</b>${diff?icon('next',13):''}</button>`;
@@ -223,14 +241,20 @@ function fileList(r, limit) {
       `<p>${remaining} ${TR('weitere Dateien im Snapshot ausgelassen','more files omitted from snapshot')}</p>`) : ''}`;
 }
 function remoteList(r) {
+  if (waiting()) return `<h3>Remotes</h3><p>${TR('Vergleich läuft…','Comparing…')}</p>`;
   return `<h3>Remotes</h3>${r.remotes.map(m=>`<div class="detailrow">
     ${icon(m.public?'git':'cloud',17)}<span title="${escape(m.name)}">${escape(m.name)}</span>${badge(r,[m],true)}
-    </div>${m.equal && m.history?`<p>${TR('Die Historie weicht ab.','History differs.')}</p>`:''}`).join('') || `<p>${TR('Keine Remotes','No remotes')}</p>`}`;
+    </div>${m.exclusions?`<p>${TR('Ausgeschlossene Pfade','Excluded paths')} · ${m.exclusions}</p>`:''}
+    ${m.equal && m.history?`<p>${TR('Die Historie weicht ab.','History differs.')}</p>`:''}`).join('') || `<p>${r.access?TR('Unbekannt','Unknown'):TR('Keine Remotes','No remotes')}</p>`}`;
 }
 function detail() {
   const r = current(), aside = $('#inspector');
   if (!r) {
     aside.innerHTML = `<div class="empty">${icon('repo',27)}<p>${TR('Kein Repo ausgewählt','No repository selected')}</p></div>`;
+    return;
+  }
+  if (source.phase==='names') {
+    aside.innerHTML=`<div class="empty">${icon('repo',27)}<h2>${escape(r.name)}</h2><p>${TR('Lese Arbeitsstand…','Reading working tree…')}</p></div>`;
     return;
   }
   const tabs = [['overview',TR('Übersicht','Overview')],['files',TR('Dateien','Files')],['branches','Branches']];
@@ -244,7 +268,7 @@ function detail() {
   const notes = [
     r.conflicts && TR('Konflikte vor dem Veröffentlichen lösen.','Resolve conflicts before publishing.'),
     r.namedBranch===false && TR('Kein Branch für den Remote-Vergleich.','No branch to compare with the remote.'),
-    !r.unknown && !r.remotes.some(m=>m.sync) && TR('Kein Sync-Remote','No sync remote'),
+    !waiting() && !r.access && !r.remotes.some(m=>m.sync) && TR('Kein Sync-Remote','No sync remote'),
     r.otherBranches && (r.otherBranches===1 ? TR('Einen weiteren Branch prüfen','One other branch to review') :
       r.otherBranches+' '+TR('weitere Branches prüfen','other branches to review')),
     r.access && TR('Mindestens eine Prüfung ist fehlgeschlagen.','At least one check failed.'),
@@ -261,7 +285,7 @@ function detail() {
     <div class="details">${tab==='overview' ?
       `${notes.length?`<p class="note">${escape(notes.join(' · '))}</p>`:''}
        ${remoteList(r)}<hr>${fileList(r,4)}<hr>${history}` :
-      tab==='files'?fileList(r,80):`<h3>${r.branches.length} Branches</h3>${branches || '<p>—</p>'}`}
+      tab==='files'?fileList(r,native?r.files.length:80):`<h3>${r.branches.length} Branches</h3>${branches || '<p>—</p>'}`}
     </div>
     <div class="inspectorfoot">
       ${r.publish ? button('single','git',view==='publish'?TR('Einzelvorschau','Preview repository'):TR('GitHub-Vorschau','GitHub preview'),false,'primary') :
@@ -275,6 +299,11 @@ function render(reset = false) {
   heading(rows);
   table(rows);
   detail();
+  if (native) {
+    for (const control of document.querySelectorAll('[data-action="refresh"],[data-action="source"]')) {
+      control.disabled = scanning;
+    }
+  }
   if (reset) $('#listing').scrollTop = 0;
 }
 function showInspector(open) {
@@ -370,6 +399,10 @@ function reference() {
 }
 function palette() {
   const commands = [
+    ...(native ? [
+      ['source','folder',TR('Ordner öffnen','Open folder'),TR('Ein Repo oder mehrere Projekte lokal prüfen.','Inspect one repo or a folder of projects.'),key+'O','open ordner wechseln'],
+      ['refresh','refresh',TR('Lokal neu einlesen','Refresh local state'),TR('Den ganzen Ordner ohne Fetch prüfen.','Scan the entire folder without fetching.'),'N','refresh aktualisieren neu lesen'],
+    ] : []),
     ['search','search',TR('Repository suchen','Search repositories'),TR('Filtert Namen und Branches beim Tippen.','Filter names and branches as you type.'),key+'F','find'],
     ['files','edit',TR('Änderungen ansehen','View changes'),TR('Zeigt die lokalen Dateien des gewählten Repos.','Show local files for the selected repository.'),'A','dateien diff changes'],
     ['publish','cloud',TR('GitHub-Veröffentlichungen prüfen','Review GitHub publications'),TR('Offene Repos zusammenstellen und die Ziele prüfen. Kein Push.','Select pending repos and review the targets. No push.'),'G','push hochladen senden upload publish'],
@@ -381,14 +414,16 @@ function palette() {
     ['theme','moon',TR('Farbschema wechseln','Toggle theme'),TR('Wechselt zwischen hellem und dunklem Modus.','Switch between light and dark mode.'),'','hell dunkel light dark'],
     ['density','compact',TR('Zeilenhöhe ändern','Change row height'),TR('Kompakte oder normale Tabellenzeilen.','Compact or regular rows.'),'','kompakt'],
     ['help','help',TR('Hilfe & Tastatur','Help & shortcuts'),TR('Zeigt alle Tasten und Grenzen der Vorschau.','See keyboard shortcuts and preview limitations.'),'?',''],
-  ].filter(([id])=>current() || !['branches','files','favorite'].includes(id));
-  const glossary = reference().map(([letter,img,name,hint,why,keywords])=>
+  ].filter(([id])=>(id!=='refresh'||source.root) && (current() || !['branches','files','favorite'].includes(id)));
+  const glossary = reference().filter(([letter])=>!native||letter!=='N').map(([letter,img,name,hint,why,keywords])=>
     ['explain-'+letter,img,name,TR('Erklärung · ','Guide · ')+hint,letter,keywords]);
   dialog('actions',TR('Aktionen','Actions'),`<label class="search">${icon('search')}<input id="findaction" autocomplete="off" placeholder="${TR('Was möchtest du tun?','What would you like to do?')}" aria-label="${TR('Aktion suchen','Find an action')}"></label><div id="results"></div>`);
   const field = $('#findaction');
   function filter() {
     const terms = field.value.toLowerCase().trim().split(/\s+/);
     const list = [...commands,...glossary].filter(parts=>terms.every(t=>parts.join(' ').toLowerCase().includes(t)));
+    const byName = entry=>Number(terms.every(t=>entry[2].toLowerCase().includes(t)));
+    list.sort((a,b)=>byName(b)-byName(a));
     $('#results').innerHTML = list.map(([id,img,name,hint,k])=>`<button data-action="${id}">
         ${icon(img)}<span>${name}<small>${hint}</small></span>${k?`<kbd>${k}</kbd>`:''}</button>`).join('') || `<p>${TR('Keine passende Aktion','No matching action')}</p>`;
   }
@@ -398,6 +433,7 @@ function palette() {
 }
 function help() {
   const shortcuts = [
+    ...(native ? [[key+'O',TR('Ordner öffnen','Open folder')],['N',TR('Ordner neu einlesen','Refresh folder')]] : []),
     [key+'K / '+TR('Leertaste','Space'),TR('Aktionen suchen','Find actions')],
     [key+'F / /',TR('Repos und Branches filtern','Filter repositories and branches')],
     ['↑ ↓',TR('Vorheriges / nächstes Repo','Previous / next repository')],
@@ -407,12 +443,13 @@ function help() {
     ['S',TR('Repos mit Stashes','Repositories with stashes')],
     ['Esc',TR('Zurück / Suche löschen','Go back / clear search')],
   ];
-  dialog('help',TR('Hilfe & Tastatur','Help & shortcuts'),`<p>${TR(
+  dialog('help',TR('Hilfe & Tastatur','Help & shortcuts'),`<p>${native ? TR(
+    'Lokaler Lesemodus. Die Pfeile zählen Commits gegenüber lokal gespeicherten Remote-Branches. „Gleich“ vergleicht den Dateiinhalt. Die App führt weder Fetch noch Push aus.',
+    'Local read-only mode. Arrows count commits against locally stored remote branches. “Same” compares file content. The app never fetches or pushes.') : TR(
     'Interaktiver Entwurf. Alle Änderungen an der Ansicht gelten nur bis zum Neuladen. Die Remote-Werte beruhen auf lokal bekannten Daten. Pfeile zeigen Commits voraus oder zurück, „Gleich“ bezieht sich auf den GitHub-Dateistand.',
     'Interactive preview. View settings last until reload. Remote values use local data. Arrows indicate commits ahead or behind. “Same” means matching GitHub files.')}</p>
     ${shortcuts.map(([k,label])=>`<div class="shortcut">${label}<kbd>${k}</kbd></div>`).join('')}
-    <p>${TR('Im Beispiel atlas-web lassen sich drei Diffs öffnen. M geändert, U neu, D gelöscht, C Konflikt.',
-      'Open three sample diffs in atlas-web. M modified, U untracked, D deleted, C conflict.')}</p>`);
+    <p>${TR('M geändert, U neu, D gelöscht, C Konflikt.', 'M modified, U untracked, D deleted, C conflict.')}</p>`);
 }
 function sourceDialog() {
   dialog('source',TR('Datenquelle','Data source'),
@@ -434,7 +471,9 @@ function run(action,id) {
   switch (action) {
     case 'dismiss': break;
     case 'actions': palette(); break;
-    case 'source': sourceDialog(); break;
+    case 'source': if (native) readFolder(true); else sourceDialog(); break;
+    case 'refresh': if (native && source.root) readFolder(false); break;
+    case 'cancel': if (scanning) native.invoke('cancel_scan'); break;
     case 'switch':
       if ((source===demo)===(id==='demo')) break;
       source = id==='demo'?demo:personal;
@@ -447,6 +486,10 @@ function run(action,id) {
     case 'theme': case 'lang':
       if (action==='theme') document.body.classList.toggle('dark');
       else { lang=lang==='de'?'en':'de'; document.documentElement.lang=lang; }
+      if (native) {
+        localStorage.setItem('theme',document.body.classList.contains('dark')?'dark':'light');
+        localStorage.setItem('language',lang);
+      }
       header(); render(); break;
     case 'search': $('.search input').focus(); $('.search input').select(); break;
     case 'density': app.classList.toggle('dense'); heading(visible()); break;
@@ -484,8 +527,12 @@ function run(action,id) {
     case 'file': {
       const r=current(), lines = r.diffs?.[+id];
       const [code,name]=r.files[+id];
+      if (native && code!=='U' && !waiting()) {
+        openDiff(+id,name);
+        break;
+      }
       dialog('file',name,lines?`<p>${TR('Beispieldaten · Änderungsvorschau','Sample data · Diff preview')}</p><pre>${lines.map(l=>`<span class="${l.startsWith('+')?'add':l.startsWith('-')?'del':''}">${escape(l)}</span>`).join('')}</pre>`:
-        `<p>${escape(code)} · ${TR('Dieser Stand enthält nur Dateinamen. In den Beispieldaten findest du Diffs unter atlas-web.','This snapshot contains file names only. Sample diffs are available in atlas-web.')}</p>`);
+        `<p>${escape(code)} · ${TR('Dieser Stand enthält nur Dateinamen.','This snapshot contains file names only.')}</p>`);
       break;
     }
   }
@@ -523,6 +570,7 @@ document.addEventListener('keydown',e=>{
     return;
   }
   if (mod) {
+    if (native && k==='o') { e.preventDefault(); run('source'); return; }
     if (['f','k'].includes(k)) { e.preventDefault(); run(k==='k'?'actions':'search'); }
     return;
   }
@@ -548,14 +596,133 @@ document.addEventListener('keydown',e=>{
     return;
   }
   if (k===' ' && e.target.matches('button:not([data-action="repo"])')) return;
-  const action = {' ':'actions','/':'search','?':'help','a':'files','s':'stash','g':'publish'}[k];
+  const action = {' ':'actions','/':'search','?':'help','a':'files','s':'stash','g':'publish','n':native?'refresh':null}[k];
   if (action) { e.preventDefault(); run(action); }
   else if (k==='enter' && !e.target.closest('button') && current()) showRepo(active);
 });
 narrow.addEventListener('change',()=>showInspector(!narrow.matches));
+if (native) {
+  const theme = localStorage.getItem('theme');
+  document.body.classList.toggle('dark',theme ? theme==='dark' : matchMedia('(prefers-color-scheme: dark)').matches);
+  lang = localStorage.getItem('language') || (navigator.language.startsWith('de')?'de':'en');
+  document.documentElement.lang = lang;
+  document.body.classList.add('native');
+}
 if (source.demo) favorites=new Set([0,4,11]);
 if (personal) active=Math.max(0,source.repos.findIndex(r=>r.publish && !r.access));
 showInspector(!narrow.matches);
 header();
 render();
 if (active>0) $('tr.active')?.scrollIntoView({block:'center'});
+if (native) startDesktop();
+
+// Nur das lokale Tauri-Fenster erhält diese Schnittstelle. Export und Demo
+// bleiben eigenständige Dateien ohne Zugriff auf das Dateisystem.
+function nativeStatus() {
+  if (scanError) return `<span class="red">${scanError}</span>`;
+  if (scanning) return `<span>${source.phase==='local' ?
+    TR('Vergleiche Branches…','Comparing branches…') : TR('Lese lokale Daten…','Reading local data…')}</span>
+    ${button('cancel','x',TR('Abbrechen','Cancel'))}`;
+  if (!source.root) return `<span>${TR('Lokaler Lesemodus','Local read-only mode')}</span>`;
+  return `<button data-action="refresh" title="${TR('Lokal neu einlesen','Refresh local state')}">${icon('clock',14)}
+    ${TR('Lokal','Local')} · ${when()} · ${source.elapsedMs} ms</button>`;
+}
+
+function applyScan(next, reset) {
+  const name = current()?.name;
+  const starred = new Set([...favorites].map(i=>source.repos[i].name));
+  const focusRow = document.activeElement.matches('[data-action="repo"]');
+  if (reset) {
+    view='all'; query=''; sort=''; tab='overview';
+    $('.search input').value='';
+  }
+  selected.clear();
+  source=next;
+  favorites = new Set();
+  if (!reset) source.repos.forEach((r,i)=>{ if (starred.has(r.name)) favorites.add(i); });
+  active=reset ? 0 : source.repos.findIndex(r=>r.name===name);
+  $('.location span').textContent=source.root;
+  render(reset);
+  if (focusRow) $('tr.active button')?.focus({preventScroll:true});
+}
+
+function failedScan(error) {
+  scanError = error==='cancelled' ? TR('Abgebrochen.','Cancelled.') :
+    error==='config' ? TR('Konfiguration nicht lesbar oder ungültig.','Cannot read the configuration.') :
+    error==='folder' ? TR('Ordner nicht vollständig lesbar.','Cannot read the directory tree.') :
+    TR('Einlesen fehlgeschlagen.','Scan failed.');
+  if (source.phase==='complete') scanError+=' '+TR('Letzter Stand bleibt sichtbar.','Showing the previous scan.');
+}
+
+async function readFolder(choose) {
+  if (scanning) return;
+  scanning=true;
+  scanError='';
+  render();
+  const previous=source;
+  const saved={view,query,sort,tab,active,favorites:new Set(favorites),selected:new Set(selected)};
+  const progress=new native.Channel();
+  let finished=false, switched=false;
+  progress.onmessage=partial=>{
+    // Bei einer Aktualisierung bleibt die letzte vollständige Liste bedienbar.
+    if (finished || (!choose && previous.phase==='complete')) return;
+    applyScan(partial,!switched);
+    switched=true;
+  };
+  let ok=false;
+  try {
+    const next=await native.invoke('scan',{choose,progress});
+    finished=true;
+    if (next) {
+      applyScan(next,!switched && choose);
+      ok=true;
+    }
+  } catch (error) {
+    if (switched) {
+      source=previous;
+      ({view,query,sort,tab,active,favorites,selected}=saved);
+      header();
+    }
+    failedScan(error);
+  } finally {
+    finished=true;
+    scanning=false;
+    render();
+  }
+  if (smoke) {
+    await document.fonts.ready;
+    const rows=document.querySelectorAll('tr[data-row]');
+    const success=ok && source.phase==='complete' && rows.length===source.repos.length &&
+      rows.length>0 && !source.repos.some(r=>r.unknown) && $('.brand img').naturalWidth>0 &&
+      document.fonts.check('14px Geist') && $('tr.active').textContent.includes(current().name);
+    await native.invoke('finish_smoke',{success});
+  }
+}
+
+async function startDesktop() {
+  try {
+    const [hasRoot,testing]=await native.invoke('startup');
+    smoke=testing;
+    if (hasRoot) await readFolder(false);
+  } catch (error) {
+    failedScan(error);
+    render();
+  }
+}
+
+async function openDiff(file, name) {
+  dialog('file',name,`<p id="loading-diff">${TR('Lese Änderungen…','Reading changes…')}</p>`);
+  const loader=$('#loading-diff');
+  const section=(title,body)=>body?`<h3>${title}</h3><pre>${body.trimEnd().split('\n').map(line=>
+    `<span class="${line.startsWith('+')?'add':line.startsWith('-')?'del':''}">${escape(line)}</span>`).join('')}</pre>`:'';
+  let content;
+  try {
+    const diff=await native.invoke('file_diff',{time:source.time,repo:active,file});
+    content=section(TR('Vorgemerkt','Staged'),diff.staged)+section(TR('Nicht vorgemerkt','Unstaged'),diff.unstaged);
+    if (!content) content=`<p>${TR('Keine Unterschiede mehr.','No differences remain.')}</p>`;
+  } catch (error) {
+    content=`<p>${error==='large'?TR('Diff zu groß für die Vorschau.','Diff too large for the preview.'):
+      TR('Diff nicht verfügbar. Ordner erneut einlesen.','Diff unavailable. Refresh the folder.')}</p>`;
+  }
+  if (modal.open && loader.isConnected) loader.outerHTML=content;
+}

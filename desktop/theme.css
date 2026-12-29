@@ -1,0 +1,58 @@
+/* Schallplatte, Papier und Blitz. Beide Paletten gelten auch für die Offline-Ansicht.
+   --brand für Text und Fokus, --action für gefüllte Schaltflächen. */
+body {
+  color-scheme: light;
+  --bg: #fffefb;
+  --side: #f6f3ed;
+  --text: #201f1e;
+  --label: #514d48;
+  --dim: #706960;
+  --line: #e3ded6;
+  --fine: #eeeae4;
+  --hover: #efeae3;
+  --active: #f9e3dc;
+  --brand: #ac2d20;
+  --tint: #fff3ee;
+  --action: #c53020;
+  --action-hover: #a62215;
+  --on-action: #fffaf5;
+  --green: #157557;
+  --good: #e6f4ea;
+  --orange: #98530b;
+  --warn: #fff0d6;
+  --red: #b51a41;
+  --bad: #ffe4e9;
+  --shadow: 0 12px 55px #251c1726, 0 2px 6px #251c1710;
+  --star: #b7780f;
+  --star-fill: #ffc156;
+  --dot: #df8c17;
+  --backdrop: #16131250;
+}
+body.dark {
+  color-scheme: dark;
+  --bg: #1c1d1f;
+  --side: #151618;
+  --text: #f1e8db;
+  --label: #d3cabb;
+  --dim: #afa89e;
+  --line: #3b3a39;
+  --fine: #303031;
+  --hover: #2a2a2b;
+  --active: #4a2a26;
+  --brand: #ff917a;
+  --tint: #362523;
+  --action: #c83824;
+  --action-hover: #b72c1a;
+  --on-action: #fffaf5;
+  --green: #7bd5aa;
+  --good: #19382d;
+  --orange: #f0bc72;
+  --warn: #42321f;
+  --red: #ffa2b0;
+  --bad: #4c2330;
+  --shadow: 0 16px 70px #0007;
+  --star: #e9aa45;
+  --star-fill: #f4bc62;
+  --dot: #efb15c;
+  --backdrop: #05050480;
+}

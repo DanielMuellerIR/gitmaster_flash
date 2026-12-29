@@ -6,3 +6,6 @@ __pycache__/
 dist/
 # Local QA state
 /.codeqa/
+# Rust-Workspace und generierte Tauri-Schemata
+/target/
+/src-tauri/gen/

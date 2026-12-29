@@ -1,4 +1,4 @@
-# Desktop preview and development plan
+# Desktop and Rust CLI
 
 [English](desktop.md) · [Deutsch](desktop.de.md) · [Overview](../README.md)
 
@@ -7,6 +7,75 @@ Windows. The graphical overview will be the main entry point for everyday use.
 The interactive terminal, shell function and scriptable CLI will remain
 available. Priorities are fast orientation, discoverable actions and reviewing
 several GitHub publications together.
+
+## Run the Rust version
+
+The Tauri app and `gmf-rs` use the same scanner in
+[`gmf-core`](../crates/gmf-core/src/lib.rs). Both run independently of Python.
+Development requires Git, Rust with Cargo and, for the desktop window, the
+[Tauri system dependencies](https://v2.tauri.app/start/prerequisites/).
+The frontend loads local assets and has no Node build step.
+
+Run these in the project directory. Replace `.` with a folder of projects as needed.
+
+```sh
+cargo run --locked -p gitmaster-flash -- .
+cargo run --locked -p gmf-cli -- .
+cargo run --locked -p gmf-cli -- --list --view publish .
+cargo run --locked -p gmf-cli -- --json --filter example .
+```
+
+**Desktop.** Launch without a path to choose a folder. Click the folder
+name or use ⌘O or Ctrl+O to switch folders. Names appear first, followed by
+local status and finally stored remote data. **N** rescans the folder,
+keeping search, favorites and the current repository where possible.
+Refreshing clears the GitHub batch selection. Cancelling discards the new
+scan. Click a tracked change to view staged and unstaged diffs separately.
+Untracked files show their names only. Each diff section is limited to
+512 KiB and 4,000 lines. The app remembers language and theme locally.
+Edit both palettes in [theme.css](../desktop/theme.css). The application
+and window icons use the [original artwork](gitmaster-flash.png).
+
+**Terminal.** Interactive input and output open the Ratatui view. Use ↑ and ↓
+to select a repository, Enter for details and Esc to go back. Space or `?`
+opens the action search. Type “stash” or “GitHub” and press Enter. Use `/`
+to filter by repo or branch and `Q` to quit. `--interactive` requires a
+terminal. `--list` or redirected output prints a table. M, D, U and C mean
+modified, deleted, untracked and conflict. An exclamation mark indicates an
+incomplete check. Arrows count outgoing and incoming commits.
+
+**Scripts.** `--json` provides the separate `gmf.local.v1` format with relative
+display names, local status, branches and remote comparisons. `localMs`
+and `elapsedMs` measure time since the start of the scan. `--filter`
+matches relative paths. Supported views are `all`, `changes`, `access`,
+`github`, `publish` and `stash`. Use `--lang de` or `--lang en` to choose
+the output language. For lists and JSON, exit code 0 means the displayed
+repositories were checked successfully, 1 indicates an inspection issue
+and 2 an argument, configuration, folder or output error. Python retains
+the existing [JSON schema](json-format.md) and shell function.
+
+**Limits.** Only open trusted working copies. Installed Git can run configured
+file filters. The app runs no fetch, push, commit, external diff or textconv
+driver. It compares same-name local tracking refs using standard mappings.
+Missing local data says nothing about current server availability. URL
+rewrites, custom mappings and some shallow clones trigger inspection warnings.
+No transfer is approved. Full branch coverage, worktree and submodule analysis
+and machine comparison remain in Python. On Windows the scanner assigns Git
+to a job immediately after startup. Children started before assignment may
+escape cancellation.
+
+The core reads `skip_dirs`, `sync_remote_names`, `sync_remote_hosts`,
+`publication_excludes` and `git_timeout` (1–120 seconds) from
+`~/.config/gitmaster_flash/config.json`. Defaults apply when the file is absent.
+The Rust version never writes this file.
+
+**Checks.** `cargo test --locked` tests the scanner and CLI against temporary
+Git repositories. `cargo test --workspace --locked` and
+`cargo build --workspace --locked` include Tauri. In a desktop session,
+`cargo run --locked -p gitmaster-flash -- --smoke-test .` checks the embedded
+frontend in a hidden window with at least one readable repository. Run this
+test on each target platform. Local development builds do not include an
+installer or distribution approval.
 
 ## Try the preview
 
@@ -104,7 +173,7 @@ inspection view later.
 | Component | Goal |
 |---|---|
 | Rust core | UI-independent library for scans, comparisons, jobs, cancellation, action plans, approvals and Git calls |
-| Desktop | Tauri 2 with shared TypeScript, HTML and CSS. Isolate platform integration |
+| Desktop | Tauri 2 with shared JavaScript, HTML and CSS. Isolate platform integration |
 | Terminal | Ratatui and Crossterm for interactive use, Clap for the CLI, Serde for JSON |
 | Git | Installed Git via a noninteractive adapter with deadlines, process ownership and redacted logs |
 | Transition | Python as reference for tests and initially as the transferable SSH helper |

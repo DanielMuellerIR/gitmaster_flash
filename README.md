@@ -10,6 +10,10 @@ A terminal overview of the Git repositories below a directory. Review local
 changes, stashes, branches and remote status in one list, then inspect or act on
 the selected repository. It uses Git and the Python standard library.
 
+A [read-only Rust version](docs/desktop.md) for macOS, Linux and Windows is
+in development. The Tauri app and terminal share one scanner. The existing
+version remains available for transfers and established scripts.
+
 ![Compact repository list with the command log underneath](docs/compact.svg)
 
 ## Quick start
@@ -108,7 +112,7 @@ The [JSON format](docs/json-format.md) describes snapshots and findings.
 
 ## Configuration and development
 
-- The [desktop preview and development plan](docs/desktop.md) covers macOS, Linux and Windows. Open `desktop/index.html` locally in a browser to try it.
+- [Desktop and Rust CLI](docs/desktop.md) covers startup, available features and the development plan. Open `desktop/index.html` for the offline demo.
 - [Configuration](docs/configuration.md) lists all settings and explains the remote and app selectors.
 - [Runtime support](docs/runtime-support.md) records tested Python and Git combinations and shows how to repeat the checks.
 - [Architecture and development](docs/architecture.md) covers tests, demo images and source releases.

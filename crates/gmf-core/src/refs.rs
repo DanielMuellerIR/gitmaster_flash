@@ -1,0 +1,250 @@
+//! Nur lokal gespeicherte Tracking-Refs. URLs bleiben in diesem Modul.
+use super::{Config, Git, Remote, Repo, display, status};
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+struct Target {
+    fetch: Vec<String>,
+    push: Vec<String>,
+    specs: Vec<String>,
+    unusual: bool,
+}
+
+fn endpoint(raw: &str) -> (String, String) {
+    // SCP-Schreibweise nur bei einem Host vor dem ersten Schrägstrich.
+    let parsed = if raw.contains("://") {
+        url::Url::parse(raw)
+    } else if let Some((host, path)) = raw.split_once(':')
+        && host.len() > 1
+        && !host.contains(['/', '\\'])
+    {
+        url::Url::parse(&format!("ssh://{host}/{path}"))
+    } else {
+        return Default::default();
+    };
+    let Ok(url) = parsed else {
+        return Default::default();
+    };
+    if !matches!(url.scheme(), "ssh" | "git" | "https" | "http") {
+        return Default::default();
+    }
+    let host = url
+        .host_str()
+        .unwrap_or("")
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let path = url
+        .path()
+        .trim_matches('/')
+        .trim_end_matches(".git")
+        .to_ascii_lowercase();
+    (host, path)
+}
+
+fn settings(git: &Git) -> Result<Vec<u8>, ()> {
+    let (code, output) = git.run(&["config", "--null", "--get-regexp", r"^(remote\..*\.(url|pushurl|fetch|mirror|uploadpack|receivepack)|url\..*\.(insteadof|pushinsteadof))$"])?;
+    match code {
+        0 | 1 => Ok(output),
+        _ => Err(()),
+    }
+}
+
+fn targets(raw: &[u8]) -> Result<BTreeMap<String, Target>, ()> {
+    let mut entries = BTreeMap::<String, Target>::new();
+    let mut rewrites = false;
+    for record in std::str::from_utf8(raw)
+        .map_err(|_| ())?
+        .split_terminator('\0')
+    {
+        let (key, value) = record.split_once('\n').ok_or(())?;
+        if key.starts_with("url.") {
+            rewrites = true;
+            continue;
+        }
+        let (name, field) = key
+            .strip_prefix("remote.")
+            .and_then(|s| s.rsplit_once('.'))
+            .ok_or(())?;
+        let target = entries.entry(name.into()).or_default();
+        match field {
+            "url" => target.fetch.push(value.into()),
+            "pushurl" => target.push.push(value.into()),
+            "fetch" => target.specs.push(value.into()),
+            _ => target.unusual = true,
+        }
+    }
+    // Bei URL-Umschreibungen ist die tatsächliche Zuordnung nicht gesichert.
+    if rewrites {
+        for target in entries.values_mut() {
+            target.unusual = true;
+        }
+    }
+    Ok(entries)
+}
+
+fn matches_host(target: &Target, cfg: &Config) -> bool {
+    target.fetch.iter().chain(&target.push).any(|s| {
+        let host = endpoint(s).0;
+        !host.is_empty()
+            && cfg
+                .sync_remote_hosts
+                .iter()
+                .any(|h| h.trim().trim_end_matches('.').eq_ignore_ascii_case(&host))
+    })
+}
+
+const REFS: &[&str] = &[
+    "for-each-ref",
+    "--format=%(refname)%00%(objectname)%00%(symref)%00%(committerdate:short)%00%(HEAD)",
+    "refs/heads/",
+    "refs/remotes/",
+];
+
+pub fn inspect(git: &Git, repo: &mut Repo) -> Result<(), ()> {
+    let config = settings(git)?;
+    let entries = targets(&config)?;
+    let sync = git
+        .config
+        .sync_remote_names
+        .iter()
+        .find(|k| entries.contains_key(*k))
+        .or_else(|| {
+            entries
+                .iter()
+                .find(|(_, v)| matches_host(v, git.config))
+                .map(|(k, _)| k)
+        });
+    let raw = git.run_git(REFS)?;
+    let mut refs = BTreeMap::new();
+    let mut head_matches = !repo.named_branch;
+    for line in raw.split(|&b| b == b'\n').filter(|s| !s.is_empty()) {
+        let values = line.split(|&b| b == 0).collect::<Vec<_>>();
+        let [name, id, symbolic, date, current] = values.as_slice() else {
+            return Err(());
+        };
+        let id = std::str::from_utf8(id).map_err(|_| ())?;
+        if !status::oid(id) {
+            return Err(());
+        }
+        if let Some(local) = name.strip_prefix(b"refs/heads/") {
+            let branch = display(local);
+            if *current == b"*" {
+                head_matches = branch == repo.branch && id == repo.oid;
+            }
+            repo.branches
+                .push((branch, id[..8].into(), display(date), "unknown"));
+        } else {
+            refs.insert(display(name), (id, !symbolic.is_empty()));
+        }
+    }
+    if !head_matches {
+        return Err(());
+    }
+    repo.branches.sort_by_key(|b| b.0 != repo.branch);
+    for (name, target) in &entries {
+        let public = target
+            .fetch
+            .iter()
+            .chain(&target.push)
+            .any(|s| endpoint(s).0 == "github.com");
+        let mut r = Remote {
+            name: display(name.as_bytes()),
+            sync: sync == Some(name),
+            public,
+            ..Remote::default()
+        };
+        let spec = format!("refs/heads/*:refs/remotes/{name}/*");
+        if target.unusual
+            || target.fetch.len() != 1
+            || (!target.push.is_empty() && target.push != target.fetch)
+            || target.specs.len() != 1
+            || target.specs[0].trim_start_matches('+') != spec
+        {
+            r.error = true;
+        } else if repo.named_branch {
+            match refs.get(&format!("refs/remotes/{}/{}", r.name, repo.branch)) {
+                None => r.missing = true,
+                Some((_, true)) => r.error = true,
+                Some((id, false)) => {
+                    let key = endpoint(&target.fetch[0]).1;
+                    // Bei einem Teilfehler keine scheinbar gültigen Abstände ausgeben.
+                    let mut measured = r.clone();
+                    if compare(git, &repo.oid, id, &key, &mut measured).is_ok() {
+                        measured.checked = true;
+                        r = measured;
+                    } else {
+                        r.error = true;
+                    }
+                }
+            }
+        }
+        repo.remotes.push(r);
+    }
+    // Kein Ergebnis für eine inzwischen gewechselte Zuordnung ausliefern.
+    if git.run_git(REFS)? != raw || settings(git)? != config {
+        return Err(());
+    }
+    Ok(())
+}
+
+fn compare(git: &Git, head: &str, remote: &str, key: &str, result: &mut Remote) -> Result<(), ()> {
+    if head == remote {
+        result.equal = result.public;
+        return Ok(());
+    }
+    if git
+        .run_git(&["rev-parse", "--is-shallow-repository"])?
+        .trim_ascii()
+        != b"false"
+    {
+        return Err(());
+    }
+    let range = format!("{head}...{remote}");
+    let out = git.run_git(&["rev-list", "--left-right", "--count", &range])?;
+    let (a, b) = std::str::from_utf8(&out)
+        .map_err(|_| ())?
+        .trim()
+        .split_once('\t')
+        .ok_or(())?;
+    result.ahead = a.parse().map_err(|_| ())?;
+    result.behind = b.parse().map_err(|_| ())?;
+    result.history = result.public;
+    if result.public {
+        let mut rules = git
+            .config
+            .publication_excludes
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case(key));
+        let paths = rules.next().map(|(_, v)| v.as_slice()).unwrap_or_default();
+        if rules.next().is_some()
+            || paths
+                .iter()
+                .any(|p| p.split('/').any(|s| matches!(s, "" | "." | "..")))
+        {
+            return Err(());
+        }
+        result.exclusions = paths.len();
+        let excludes: Vec<_> = paths
+            .iter()
+            .map(|p| format!(":(top,exclude,literal){p}"))
+            .collect();
+        let mut args = vec![
+            "diff",
+            "--quiet",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=none",
+            head,
+            remote,
+            "--",
+            ".",
+        ];
+        args.extend(excludes.iter().map(String::as_str));
+        match git.run(&args)?.0 {
+            0 => result.equal = true,
+            1 => result.different = true,
+            _ => return Err(()),
+        }
+    }
+    Ok(())
+}

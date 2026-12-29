@@ -1,0 +1,285 @@
+//! Echtes Git und der installierbare Einstiegspunkt. Keine externen Remotes kontaktieren.
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use tempfile::{TempDir, tempdir};
+
+struct Fixture {
+    home: TempDir,
+    root: PathBuf,
+    repo: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let home = tempdir().unwrap();
+        let root = home.path().join("projects");
+        let repo = root.join("group/project one");
+        fs::create_dir_all(&repo).unwrap();
+        let f = Self { home, root, repo };
+        f.git(&["init", "-q", "-b", "main"]);
+        f.git(&["config", "user.email", "developer@example.org"]);
+        f.git(&["config", "user.name", "Test"]);
+        f
+    }
+
+    fn command(&self, binary: &str) -> Command {
+        let mut cmd = Command::new(binary);
+        for (k, _) in std::env::vars_os() {
+            if k.to_string_lossy().starts_with("GIT_") {
+                cmd.env_remove(k);
+            }
+        }
+        cmd.env("HOME", self.home.path())
+            .env("USERPROFILE", self.home.path())
+            .env("XDG_CONFIG_HOME", self.home.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", self.home.path().join("empty"));
+        cmd
+    }
+
+    fn git(&self, args: &[&str]) {
+        let result = self
+            .command("git")
+            .current_dir(&self.repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+
+    fn commit(&self) {
+        fs::write(self.repo.join("first file"), "content\n").unwrap();
+        self.git(&["add", "--", "first file"]);
+        self.git(&["commit", "-qm", "first"]);
+    }
+
+    fn run(&self, path: &Path, args: &[&str], code: i32) -> Output {
+        let out = self
+            .command(env!("CARGO_BIN_EXE_gmf-rs"))
+            .arg(path)
+            .args(args)
+            .env("GIT_DIR", self.home.path().join("wrong"))
+            .env("GIT_INDEX_FILE", self.home.path().join("wrong-index"))
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(code),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out
+    }
+
+    fn scan(&self) -> Value {
+        let out = self.run(&self.root, &["--json"], 0);
+        let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(value["format"], "gmf.local.v1");
+        assert_eq!(value["phase"], "complete");
+        assert_eq!(value["repos"].as_array().unwrap().len(), 1);
+        value["repos"][0].clone()
+    }
+}
+
+#[test]
+fn discovery_paths_changes_and_index() {
+    let f = Fixture::new();
+    fs::create_dir_all(f.root.join("node_modules/ignored/.git")).unwrap();
+    let row = f.scan();
+    assert_eq!(row["branch"], "main");
+    assert_eq!(row["namedBranch"], false);
+    assert_eq!(row["name"], "group/project one");
+    f.commit();
+    f.git(&["mv", "first file", "renamed file"]);
+    fs::write(f.repo.join("untracked file"), "private body").unwrap();
+    let index = f.repo.join(".git/index");
+    let before = fs::read(&index).unwrap();
+    let row = f.scan();
+    assert_eq!(row["modified"], 1);
+    assert_eq!(row["untracked"], 1);
+    assert_eq!(row["files"][0][1], "renamed file");
+    assert_eq!(row["files"][1][1], "untracked file");
+    assert!(!row.to_string().contains("private body"));
+    assert_eq!(fs::read(index).unwrap(), before);
+    f.git(&["stash", "push", "-q", "-u"]);
+    assert_eq!(f.scan()["stashes"], 1);
+    f.git(&["checkout", "-q", "--detach"]);
+    assert_eq!(f.scan()["namedBranch"], false);
+}
+
+#[test]
+fn local_remote_content_history_and_filters() {
+    let f = Fixture::new();
+    f.commit();
+    f.git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com.invalid/owner/project",
+    ]);
+    f.git(&[
+        "remote",
+        "add",
+        "public",
+        "git@github.com:owner/project.git",
+    ]);
+    f.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let row = f.scan();
+    assert_eq!(row["remotes"][0]["public"], false);
+    assert_eq!(row["remotes"][0]["sync"], true);
+    assert_eq!(row["remotes"][0]["checked"], true);
+    assert_eq!(row["remotes"][1]["missing"], true);
+    assert_eq!(row["publish"], true);
+    assert!(!row.to_string().contains("github.com"));
+    f.git(&["update-ref", "refs/remotes/public/main", "HEAD"]);
+    f.git(&["commit", "-q", "--allow-empty", "-m", "second"]);
+    let row = f.scan();
+    assert_eq!(row["remotes"][1]["equal"], true);
+    assert_eq!(row["remotes"][1]["history"], true);
+    assert_eq!(row["publish"], false);
+    fs::remove_file(f.repo.join("first file")).unwrap();
+    assert_eq!(f.scan()["deleted"], 1);
+    f.git(&["commit", "-qam", "third"]);
+    let row = f.scan();
+    assert_eq!(row["remotes"][1]["different"], true);
+    assert_eq!(row["remotes"][1]["ahead"], 2);
+    assert_eq!(row["publish"], true);
+    let list = f.run(
+        &f.root,
+        &[
+            "--list", "--filter", "GROUP", "--view", "publish", "--lang", "de",
+        ],
+        0,
+    );
+    assert!(
+        String::from_utf8(list.stdout)
+            .unwrap()
+            .contains("group/project one")
+    );
+    let cfg = f.home.path().join(".config/gitmaster_flash");
+    fs::create_dir_all(&cfg).unwrap();
+    fs::write(
+        cfg.join("config.json"),
+        r#"{"publication_excludes":{"Owner/Project":["first file"]}}"#,
+    )
+    .unwrap();
+    let row = f.scan();
+    assert_eq!(row["remotes"][1]["exclusions"], 1);
+    assert_eq!(row["publish"], false);
+}
+
+#[test]
+fn invalid_mapping_and_failed_scans_are_explicit() {
+    let f = Fixture::new();
+    f.commit();
+    f.git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/owner/example.git",
+    ]);
+    f.git(&[
+        "config",
+        "remote.origin.fetch",
+        "+refs/heads/*:refs/remotes/unrelated/*",
+    ]);
+    let data: Value = serde_json::from_slice(&f.run(&f.root, &["--json"], 1).stdout).unwrap();
+    let row = &data["repos"][0];
+    assert_eq!(row["remotes"][0]["error"], true);
+    assert_eq!(row["remotes"][0]["missing"], false);
+    assert_eq!(row["publish"], false);
+    f.run(&f.root.join("not-present"), &["--json"], 2);
+    fs::create_dir_all(f.root.join("broken/.git")).unwrap();
+    let data: Value =
+        serde_json::from_slice(&f.run(&f.root, &["--json", "--view", "access"], 1).stdout).unwrap();
+    assert_eq!(data["repos"][0]["unknown"], true);
+    assert_eq!(data["repos"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn worktree_conflicts_and_unmerged_paths() {
+    let f = Fixture::new();
+    f.commit();
+    f.git(&["worktree", "add", "-q", "-b", "other", "../other"]);
+    fs::write(f.repo.join("first file"), "ours").unwrap();
+    f.git(&["commit", "-qam", "ours"]);
+    f.git(&["checkout", "-qb", "side", "HEAD~1"]);
+    fs::write(f.repo.join("first file"), "theirs").unwrap();
+    f.git(&["commit", "-qam", "theirs"]);
+    let merge = f
+        .command("git")
+        .current_dir(&f.repo)
+        .args(["merge", "main"])
+        .output()
+        .unwrap();
+    assert_eq!(merge.status.code(), Some(1));
+    let data: Value = serde_json::from_slice(&f.run(&f.root, &["--json"], 0).stdout).unwrap();
+    assert_eq!(data["repos"][0]["branch"], "other");
+    assert_eq!(data["repos"][1]["operation"], "Merge");
+    assert_eq!(data["repos"][1]["conflicts"], 1);
+    assert_eq!(data["repos"][1]["files"][0][1], "first file");
+}
+
+#[cfg(unix)]
+#[test]
+fn byte_paths_cannot_control_the_terminal() {
+    use std::os::unix::ffi::OsStrExt;
+    let f = Fixture::new();
+    // APFS lässt keine ungültigen UTF-8-Folgen als Dateinamen zu.
+    #[cfg(target_os = "macos")]
+    let file = std::ffi::OsStr::from_bytes(b"bad\n\x1b");
+    #[cfg(not(target_os = "macos"))]
+    let file = std::ffi::OsStr::from_bytes(b"bad\xff\n\x1b");
+    fs::write(f.repo.join(file), "x").unwrap();
+    #[cfg(target_os = "macos")]
+    assert_eq!(f.scan()["files"][0][1], r"bad\n\u{1b}");
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(f.scan()["files"][0][1], r"bad\xff\n\u{1b}");
+}
+
+#[test]
+fn progress_and_cancellation_never_return_partial_success() {
+    use gmf_core::{Config, scan_with_cancel};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let f = Fixture::new();
+    let cancelled = AtomicBool::new(false);
+    let result = scan_with_cancel(&f.root, &Config::default(), &cancelled, |data| {
+        assert_eq!(data.phase, "names");
+        assert_eq!(data.repos[0].name, "group/project one");
+        cancelled.store(true, Ordering::Relaxed);
+    });
+    assert!(matches!(result, Err("cancelled")));
+}
+
+#[test]
+fn diff_is_literal_and_separates_index_from_worktree() {
+    let f = Fixture::new();
+    f.commit();
+    let file = f.repo.join("[test]");
+    fs::write(&file, "staged\n").unwrap();
+    f.git(&["add", "--", "[test]"]);
+    fs::write(&file, "unstaged\n").unwrap();
+    fs::write(f.repo.join("t"), "not selected\n").unwrap();
+    f.git(&["add", "t"]);
+    f.git(&["config", "diff.external", "nonexistent-external-diff"]);
+    f.git(&["config", "diff.demo.textconv", "nonexistent-textconv"]);
+    fs::write(f.repo.join(".gitattributes"), "* diff=demo\n").unwrap();
+    let data = gmf_core::scan(&f.repo, &gmf_core::Config::default(), |_| {}).unwrap();
+    let files = &data.repos[0].files;
+    let selected = files.iter().position(|(_, p)| p == "[test]").unwrap();
+    let diff = data.file_diff(0, selected).unwrap();
+    assert!(diff.staged.contains("+staged"));
+    assert!(diff.unstaged.contains("+unstaged"));
+    assert!(!diff.staged.contains("not selected"));
+    fs::write(&file, "x".repeat(600 * 1024)).unwrap();
+    assert!(matches!(data.file_diff(0, selected), Err("large")));
+    assert!(data.file_diff(0, files.len()).is_err());
+    let new_file = files.iter().position(|(code, _)| *code == 'U').unwrap();
+    assert!(data.file_diff(0, new_file).is_err());
+}

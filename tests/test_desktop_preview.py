@@ -20,6 +20,11 @@ def snapshot(html):
 
 
 class PreviewTests(unittest.TestCase):
+    def test_native_version_matches_the_product(self):
+        manifest = (preview.HERE.parent / "Cargo.toml").read_text(encoding="utf-8")
+        package = manifest.split("[workspace.package]", 1)[1].split("[", 1)[0]
+        self.assertIn(f'version = "{g.__version__}"', package.splitlines())
+
     def test_incomplete_measurement_is_not_evidence_of_a_missing_branch(self):
         repo = g.RepoStatus(Path("demo"), "demo", branch="(detached)")
         repo.remotes = [g.RemoteStatus("example", public=True)]
@@ -64,6 +69,10 @@ class PreviewTests(unittest.TestCase):
             self.assertNotIn(str(repo), html)
             self.assertNotIn("<script src=", html)
             self.assertNotIn('href="style.css"', html)
+            self.assertNotIn('href="theme.css"', html)
+            self.assertNotIn('"icon.png"', html)
+            self.assertIn("data:image/png;base64,", html)
+            self.assertIn("--action-hover:", html)
             self.assertEqual(html.count("data:font/woff2;base64,"), 2)
             self.assertIn("SIL OPEN FONT LICENSE", html)
             (record,) = snapshot(html)["repos"]

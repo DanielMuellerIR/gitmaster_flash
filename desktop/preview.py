@@ -65,6 +65,8 @@ def row(st: g.RepoStatus) -> dict:
 def document(data: dict) -> str:
     """Alle Ressourcen lokal einbetten. Auch Git-Pfade dürfen keine HTML-Tags öffnen."""
     html = (HERE / "index.html").read_text(encoding="utf-8")
+    palette = (HERE / "theme.css").read_text(encoding="utf-8")
+    html = html.replace('<link rel="stylesheet" href="theme.css">', f"<style>{palette}</style>")
     css = (HERE / "style.css").read_text(encoding="utf-8")
     for name in ("Geist", "GeistMono"):
         font = f"fonts/{name}.woff2"
@@ -77,6 +79,8 @@ def document(data: dict) -> str:
     for script in ("demo.js", "app.js"):
         code = (HERE / script).read_text(encoding="utf-8")
         html = html.replace(f'<script src="{script}"></script>', f"<script>{code}</script>")
+    icon = base64.b64encode((HERE / "icon.png").read_bytes()).decode("ascii")
+    html = html.replace('"icon.png"', f'"data:image/png;base64,{icon}"')
     license_text = (HERE / "fonts/Geist-OFL.txt").read_text(encoding="utf-8")
     html = html.replace("<!-- FONT-LICENSE -->", f"<!-- {license_text} -->")
     return html.replace("<!-- SNAPSHOT -->", json.dumps(data).replace("<", r"\u003c"))
