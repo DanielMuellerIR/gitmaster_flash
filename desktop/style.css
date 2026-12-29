@@ -414,3 +414,63 @@ td.date, td.outgoing { font: 12px var(--mono); }
 @media (min-width:1081px) {
   #app:not(.no-nav) .brand:not(.mac .brand) { width: var(--left); }
 }
+
+/* Die Ordnerleiste hat einen eigenen horizontalen Scrollbereich.
+   Das Plus bleibt erreichbar, auch wenn nur ein Tab ins Fenster passt. */
+.folder-bar { display: flex; align-items: center; min-width: 0; flex: 1; }
+.folder-bar + .search { flex: 0 1 clamp(185px,21vw,360px); }
+#folder-tabs {
+  display: flex; align-items: center; min-width: 0; padding-block: 4px;
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior: contain;
+  scrollbar-width: none; user-select: none; -webkit-user-select: none;
+}
+#folder-tabs::-webkit-scrollbar { display: none; }
+#folder-tabs button {
+  flex: none; min-height: 34px; max-width: min(185px,100%); position: relative; gap: 6px;
+  padding-inline: 10px; color: var(--label); font-size: 13px; touch-action: pan-y;
+}
+#folder-tabs span { overflow: hidden; text-overflow: ellipsis; }
+#folder-tabs button[aria-selected=false] svg { display: none; }
+#folder-tabs button[aria-selected=false]:not(:hover) + button[aria-selected=false]:not(:hover)::before {
+  content: ''; position: absolute; left: 0; height: 14px; border-left: 1px solid var(--line);
+}
+#folder-tabs button[aria-busy=true] { background: var(--tint); color: var(--brand); opacity: 1; }
+#folder-tabs.beyond-left { mask-image: linear-gradient(90deg, transparent, black 12px); }
+#folder-tabs.beyond-right { mask-image: linear-gradient(270deg, transparent, black 12px); }
+#folder-tabs.beyond-left.beyond-right { mask-image: linear-gradient(90deg,transparent,black 12px,black calc(100% - 12px),transparent); }
+#folder-tabs button:hover { color: var(--text); }
+#folder-tabs [aria-selected=true] { color: var(--brand); background: var(--active); font-weight: 620; }
+#folder-tabs button.tab-drag {
+  background: var(--tint); color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand),var(--shadow);
+  cursor: grabbing; z-index: 1;
+}
+.folder-bar .add-folder { margin-left: 3px; color: var(--dim); }
+.tab-scroll { flex: none; width: 23px; padding: 0; color: var(--dim); }
+#folder-menu {
+  z-index: 20; position: fixed; display: grid; padding: 5px;
+  width: min(252px,calc(100vw - 12px)); border: 1px solid var(--line); border-radius: 10px;
+  background: var(--bg); box-shadow: var(--shadow);
+}
+#folder-menu small {
+  font: 12px/1.45 var(--mono); color: var(--dim); overflow-wrap: anywhere;
+  padding: 6px 9px 9px; margin-bottom: 4px; max-height: 88px; overflow: auto; border-bottom: 1px solid var(--line);
+}
+#folder-menu button { justify-content: flex-start; font-size: 13px; }
+@media (max-width: 1100px) {
+  #top .folder-bar + .search { flex: 0 1 clamp(130px,19vw,210px); margin-inline: 2px; }
+  #top:has(.folder-bar) .palette span, #top:has(.folder-bar) kbd { display: none; }
+  #folder-tabs button { padding-inline: 8px; }
+}
+@media (max-width: 820px) {
+  #top .folder-bar + .search { flex-basis: 110px; }
+  #top .tools:has(.folder-bar) { padding-inline: 5px; gap: 2px; }
+}
+@media (max-width: 735px) {
+  #top .folder-bar + .search { flex-basis: 36px; margin: 0; }
+  #top .folder-bar + .search:focus-within { flex-basis: 165px; }
+  #top .folder-bar:has(+ .search:focus-within) { display:none; }
+  #top .folder-bar + .search:not(:focus-within) input::placeholder { color: transparent; }
+  #top .folder-bar + .search:not(:focus-within) { cursor: text; }
+  #folder-tabs button { padding-inline: 7px; }
+  .tab-scroll { width: 19px; }
+}

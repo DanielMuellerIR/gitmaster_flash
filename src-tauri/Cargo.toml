@@ -11,12 +11,10 @@ serde_json.workspace = true
 tauri = { version = "2", features = [] }
 rfd = "0.18"
 base64 = "0.23"
+tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 url = "2"
-
-[dev-dependencies]
-tempfile.workspace = true
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

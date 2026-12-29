@@ -76,7 +76,7 @@ def document(data: dict) -> str:
             + base64.b64encode((HERE / font).read_bytes()).decode("ascii"),
         )
     html = html.replace('<link rel="stylesheet" href="style.css">', f"<style>{css}</style>")
-    for script in ("actions.js", "demo.js", "publication.js", "editor.js", "workspace.js", "app.js"):
+    for script in ("actions.js", "demo.js", "publication.js", "editor.js", "workspace.js", "folders.js", "app.js"):
         code = (HERE / script).read_text(encoding="utf-8")
         html = html.replace(f'<script src="{script}"></script>', f"<script>{code}</script>")
     icon = base64.b64encode((HERE / "icon.png").read_bytes()).decode("ascii")

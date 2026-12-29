@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager, State, ipc::Channel};
 mod editor;
 mod files;
+mod folders;
 mod publish;
 mod sync;
 mod window;
@@ -15,6 +16,7 @@ mod window;
 #[derive(Default)]
 struct Workspace {
     root: Mutex<Option<PathBuf>>,
+    folders: Mutex<folders::Folders>,
     dropped: Mutex<Option<(u64, PathBuf)>>,
     last: Mutex<Option<Arc<Snapshot>>>,
     cancelled: Arc<AtomicBool>,
@@ -25,27 +27,43 @@ struct Workspace {
     smoke: bool,
 }
 
+impl Workspace {
+    fn clear_actions(&self) {
+        *self.pending.lock().unwrap() = None;
+        *self.transfers.lock().unwrap() = None;
+        *self.editor.lock().unwrap() = None;
+    }
+}
+
 #[tauri::command]
-fn startup(state: State<'_, Workspace>) -> (bool, bool, bool) {
+fn startup(state: State<'_, Workspace>) -> (bool, bool, bool, serde_json::Value) {
+    let explicit = state.root.lock().unwrap().is_some();
     (
-        state.root.lock().unwrap().is_some(),
+        explicit,
         state.smoke,
         cfg!(target_os = "macos"),
+        state.folders.lock().unwrap().summary(),
     )
 }
 
-// Der WebView darf keine Pfade an Rust übergeben. Nur der Startparameter und
-// der native Dialog oder das Ablegen eines Ordners bestimmen, welchen Verzeichnisbaum der Scanner lesen darf.
+// Neue Pfade kommen ausschließlich aus Startparameter, Dialog oder Drop.
+// Zum Wiederöffnen ist nur die Kennung eines vorhandenen Tabs zulässig.
 #[tauri::command]
 async fn scan(
     app: AppHandle,
     choose: bool,
     drop_id: Option<u64>,
+    tab_id: Option<String>,
     progress: Channel<Snapshot>,
-) -> Result<Option<(Snapshot, String)>, &'static str> {
+) -> Result<Option<(Snapshot, String, serde_json::Value)>, &'static str> {
     let workspace = app.state::<Workspace>();
     let _operation = workspace.begin()?;
-    let candidate = if let Some(id) = drop_id {
+    let candidate = if let Some(id) = tab_id {
+        if choose || drop_id.is_some() {
+            return Err("selection");
+        }
+        Some(workspace.folders.lock().unwrap().resolve(&id)?)
+    } else if let Some(id) = drop_id {
         let (_, path) = workspace
             .dropped
             .lock()
@@ -67,22 +85,19 @@ async fn scan(
         let state = app.state::<Workspace>();
         let mut current = state.root.try_lock().map_err(|_| "busy")?;
         let root = candidate.as_ref().or(current.as_ref()).ok_or("folder")?;
+        let root = root.canonicalize().map_err(|_| "folder")?;
         state.cancelled.store(false, Ordering::Relaxed);
         let data =
-            gmf_core::scan_with_cancel(root, &Config::load()?, &state.cancelled, |partial| {
+            gmf_core::scan_with_cancel(&root, &Config::load()?, &state.cancelled, |partial| {
                 let _ = progress.send(partial.clone());
             })?;
-        use std::hash::{DefaultHasher, Hash, Hasher};
-        let mut key = DefaultHasher::new();
-        root.canonicalize().map_err(|_| "folder")?.hash(&mut key);
-        if candidate.is_some() {
-            *current = candidate;
-        }
-        *state.pending.lock().unwrap() = None;
-        *state.transfers.lock().unwrap() = None;
-        *state.editor.lock().unwrap() = None;
+        let key = folders::key(&root);
+        let mut tabs = state.folders.lock().unwrap();
+        tabs.opened(&root);
+        *current = Some(root);
+        state.clear_actions();
         *state.last.lock().unwrap() = Some(Arc::new(data.clone()));
-        Ok(Some((data, format!("{:016x}", key.finish()))))
+        Ok(Some((data, key, tabs.summary())))
     })
     .await
     .map_err(|_| "scan")?
@@ -165,6 +180,8 @@ fn main() {
                     handle.exit(2);
                 });
             } else {
+                *app.state::<Workspace>().folders.lock().unwrap() =
+                    folders::Folders::load(app.path().app_config_dir().ok());
                 let main = app.get_webview_window("main").unwrap();
                 window::attach(main.clone());
                 main.show()?;
@@ -173,6 +190,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             startup,
+            folders::change_folder_tab,
             scan,
             cancel_scan,
             file_diff,

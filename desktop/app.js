@@ -7,7 +7,7 @@ const personal = embedded.startsWith('{') ? JSON.parse(embedded) : null;
 const demo = demoData();
 const native = window.__TAURI__?.core;
 let source = native ? {root:'',repos:[],phase:'empty'} : personal || demo;
-let scanning = false, scanError = '', smoke = false;
+let startingDesktop=!!native, scanning = false, scanError = '', smoke = false;
 const waiting = () => source.phase==='names' || source.phase==='local';
 let lang = 'de', view = 'all', query = '', sort = '', direction = 1, tab = 'overview';
 let active = 0, selected = new Set(), favorites = new Set(), page = '';
@@ -116,12 +116,13 @@ function header() {
     <div class="brand" data-tauri-drag-region>${logo}<strong>Gitmaster Flash</strong></div>
     <div class="tools" data-tauri-drag-region>
       ${button('sidebar','sidebar',TR('Navigation umschalten','Toggle navigation'),true)}
-      <button data-action="source" class="location" title="${native?TR('Ordner öffnen','Open folder'):TR('Datenquelle','Data source')}">${icon('folder')}<span>${escape(source.root || TR('Ordner öffnen…','Open folder…'))}</span>${icon('chevron',14)}</button>
+      ${native?folderBar():`<button data-action="source" class="location" title="${TR('Datenquelle','Data source')}">${icon('folder')}<span>${escape(source.root)}</span>${icon('chevron',14)}</button>`}
       <label class="search">${icon('search')}<input type="search" autocomplete="off" placeholder="${TR('Repo oder Branch suchen','Search repo or branch')}" aria-label="${TR('Suchen','Search')}" value="${escape(query)}"><kbd>${key}F</kbd></label>
       <button data-action="actions" class="palette" aria-label="${TR('Aktionen','Actions')}">${icon('command',15)}<span>${TR('Aktionen','Actions')}</span><kbd>${key}K</kbd></button>
       ${button('theme',document.body.classList.contains('dark')?'sun':'moon',TR('Farbschema wechseln','Toggle theme'),true)}
       ${button('inspector','panel',TR('Details umschalten','Toggle details'),true)}
     </div>`;
+  if (native) bindFolderTabs();
 }
 function sidebar() {
   const nav = categories().map(([id, image, name, test]) => {
@@ -200,9 +201,14 @@ function checkLabel() {
 function table(rows) {
   virtual=null;
   if (native && !source.repos.length) {
+    if (startingDesktop || scanning) {
+      $('#listing').innerHTML=`<div class="empty" role="status">${TR('Lese Ordner…','Reading folder…')}</div>`;
+      $('#summary').innerHTML=nativeStatus();
+      return;
+    }
     const empty = source.phase==='empty';
     $('#listing').innerHTML = `<div class="empty welcome">${logo}
-      <h2>${scanning ? TR('Lese Ordner…','Reading folder…') : empty ? TR('Projektordner öffnen','Open a project folder') : TR('Keine Repositories gefunden','No repositories found')}</h2>
+      <h2>${empty ? TR('Projektordner öffnen','Open a project folder') : TR('Keine Repositories gefunden','No repositories found')}</h2>
       <p>${TR('Wähle ein Git-Repository oder einen Ordner mit mehreren Projekten. Gitmaster Flash liest den lokalen Stand ohne Fetch oder Push.',
         'Choose a Git repository or a folder of projects. Gitmaster Flash reads local data without fetching or pushing.')}</p>
       ${button('source','folder',TR('Ordner öffnen…','Open folder…'),false,'primary')}</div>`;
@@ -327,7 +333,7 @@ function render(reset = false) {
   table(rows);
   detail();
   if (native) {
-    for (const control of document.querySelectorAll('[data-action="refresh"],[data-action="source"],[data-action="single"],[data-action="edit"],.fileitem')) {
+    for (const control of document.querySelectorAll('[data-action="refresh"],[data-action="source"],[data-folder],[data-action="single"],[data-action="edit"],.fileitem')) {
       control.disabled = scanning;
     }
   }
@@ -466,7 +472,9 @@ function palette() {
 }
 function help() {
   const shortcuts = [
-    ...(native ? [[key+'O',TR('Ordner öffnen','Open folder')]] : []),
+    ...(native ? [[key+'O',TR('Ordner als Tab öffnen','Open folder in a tab')],
+      ['← →',TR('Im Tabstreifen wechseln, mit Alt verschieben','Switch focused tabs, hold Alt to move')],
+      ['⇧ F10',TR('Tab-Menü öffnen','Open tab menu')]] : []),
     [key+'K / '+TR('Leertaste','Space'),TR('Aktionen suchen','Find actions')],
     [key+'F / /',TR('Repos und Branches filtern','Filter repositories and branches')],
     ['↑ ↓',TR('Vorheriges / nächstes Repo oder Datei im Vergleich','Previous / next repo or file in comparison')],
@@ -586,6 +594,11 @@ function run(action,id) {
 modal.addEventListener('cancel',e=>{
   if (publicationBusy) e.preventDefault();
 });
+modal.addEventListener('close',()=>{
+  // WebKit belässt den Fokus gelegentlich im ausgeblendeten Suchfeld.
+  if (!modal.open && modal.contains(document.activeElement))
+    $('#top [data-action="actions"]')?.focus({preventScroll:true});
+});
 document.addEventListener('click',e=>{
   if (publicationBusy) return;
   if (e.target===modal) {
@@ -640,7 +653,7 @@ document.addEventListener('keydown',e=>{
     else if (view!=='all') go('all');
     return;
   }
-  if (e.target.matches('input')) {
+  if (e.target.matches('input') && !modal.contains(e.target)) {
     if (e.target.type==='search' && (k==='enter'||k==='arrowdown')) $('tr.active button')?.focus();
     return;
   }
@@ -684,6 +697,7 @@ function nativeStatus() {
   if (scanning) return `<span>${source.phase==='local' ?
     TR('Vergleiche Branches…','Comparing branches…') : TR('Lese lokale Daten…','Reading local data…')}</span>
     ${button('cancel','x',TR('Abbrechen','Cancel'))}`;
+  if (tabsUnsaved) return `<span class="red">${TR('Ordner-Tabs konnten nicht gespeichert werden.','Could not save folder tabs.')}</span>`;
   if (!source.root) return `<span>${TR('Lokale Übersicht','Local overview')}</span>`;
   return `<button data-action="refresh" title="${TR('Lokal neu einlesen','Refresh local state')}">${icon('clock',14)}
     ${TR('Lokal','Local')} · ${when()} · ${source.elapsedMs} ms</button>`;
@@ -694,7 +708,7 @@ function applyScan(next, reset) {
   const starred = new Set([...favorites].map(i=>source.repos[i].name));
   const focusRow = document.activeElement.matches('[data-action="repo"]');
   if (reset) {
-    view='all'; query=''; sort=''; tab='overview';
+    view='all'; query=''; sort=''; direction=1; tab='overview';
     $('.search input').value='';
   }
   selected.clear();
@@ -702,7 +716,7 @@ function applyScan(next, reset) {
   favorites = new Set();
   if (!reset) source.repos.forEach((r,i)=>{ if (starred.has(r.name)) favorites.add(i); });
   active=reset ? 0 : source.repos.findIndex(r=>r.name===name);
-  $('.location span').textContent=source.root;
+  if ($('.location span')) $('.location span').textContent=source.root;
   render(reset);
   if (focusRow) {virtual?.show(active);$('tr.active button')?.focus({preventScroll:true});}
 }
@@ -715,48 +729,71 @@ function failedScan(error) {
   if (source.phase==='complete') scanError+=' '+TR('Letzter Stand bleibt sichtbar.','Showing the previous scan.');
 }
 
-async function readFolder(choose,dropId=null) {
-  if (scanning) return;
+async function readFolder(choose,dropId=null,tabId=null) {
+  if (scanning || savingTabs || editor) return;
+  closeFolderMenu();
+  const switching=choose || tabId!==null;
+  if (switching && scopeKey && source.phase==='complete') {
+    saveLayout();
+    tabVisits.set(scopeKey,{query,tab,name:current()?.name,scroll:$('#listing').scrollTop,firstScan});
+  }
   scanning=true;
+  const opening=[...document.querySelectorAll('[data-folder]')].find(el=>el.dataset.folder===tabId);
+  opening?.setAttribute('aria-busy','true');
   scanError='';
   render();
   const previous=source;
-  const saved={view,query,sort,tab,active,favorites:new Set(favorites),selected:new Set(selected)};
+  const saved={view,query,sort,direction,tab,active,scroll:$('#listing').scrollTop,favorites:new Set(favorites),selected:new Set(selected)};
   const progress=new native.Channel();
   let finished=false, switched=false;
   progress.onmessage=partial=>{
     // Bei einer Aktualisierung bleibt die letzte vollständige Liste bedienbar.
-    if (finished || (!choose && previous.phase==='complete')) return;
+    if (finished || (!switching && previous.phase==='complete')) return;
     applyScan(partial,!switched);
     switched=true;
   };
-  let ok=false;
+  let ok=false,failure,scroll;
   try {
-    const result=await native.invoke('scan',{choose,progress,dropId});
-    const [next,scope]=Array.isArray(result)?result:[result,''];
+    const result=await native.invoke('scan',{choose,progress,dropId,tabId});
+    const [next,scope,info]=Array.isArray(result)?result:[result,''];
     finished=true;
     if (next) {
-      const fresh=choose||!firstScan;
+      if (info) updateFolders(info);
+      const fresh=switched || scope!==scopeKey || !firstScan;
       scopeKey=scope;
-      trackChanges(next,fresh);
-      applyScan(next,!switched && choose);
-      if (fresh) restoreWorkspace();
+      const visit=fresh && tabVisits.get(scope);
+      if (fresh) firstScan=visit?.firstScan||null;
+      trackChanges(next,!firstScan);
+      applyScan(next,!switched && fresh);
+      if (fresh) {
+        restoreWorkspace();
+        if (visit) {
+          query=visit.query; tab=visit.tab;
+          active=next.repos.findIndex(r=>r.name===visit.name);
+          scroll=visit.scroll;
+        }
+      }
+      if (fresh || switching) header();
       activity(next.repos.length+TR(' Repos lokal geprüft',' repositories scanned locally')+' · '+next.elapsedMs+' ms');
       ok=true;
     }
   } catch (error) {
     if (switched) {
       source=previous;
-      ({view,query,sort,tab,active,favorites,selected}=saved);
+      ({view,query,sort,direction,tab,active,favorites,selected,scroll}=saved);
       header();
     }
+    failure=error;
     failedScan(error);
     activity(scanError);
   } finally {
     finished=true;
     scanning=false;
+    opening?.removeAttribute('aria-busy');
     render();
+    if (scroll!==undefined) {$('#listing').scrollTop=scroll;virtual?.draw();}
   }
+  if (!smoke) return failure;
   if (smoke) {
     await document.fonts.ready;
     const rows=document.querySelectorAll('tr[data-row]');
@@ -768,6 +805,10 @@ async function readFolder(choose,dropId=null) {
     success=success && scrollY===0 && $('#top').getBoundingClientRect().top===0 &&
       document.scrollingElement.scrollHeight===innerHeight;
     checks.viewport=success;
+    const first=$('#folder-tabs [aria-selected="true"]');
+    success=success && folders.length===1 && first?.dataset.folder===scopeKey &&
+      first.getBoundingClientRect().width>0 && !!$('.add-folder');
+    checks.folders=success;
     // Ein einzelnes Test-Repo mit Änderungen prüft auch den Dateivergleich.
     // Die nativen Schreibaktionen sind während dieses Tests gesperrt.
     if (success && rows.length===1 && current().files.length) {
@@ -805,18 +846,31 @@ async function readFolder(choose,dropId=null) {
       success=!!modal.querySelector('.publication-item') &&
         !modal.querySelector('[data-action="send-targets"]');
     }
+    if (success && rows.length===1) {
+      // Der Test verwendet nur die Liste im Speicher. Erneut über die
+      // gespeicherte Kennung öffnen und ausschließlich den Tab entfernen.
+      const [,id,saved]=await native.invoke('scan',{choose:false,tabId:scopeKey,progress:new native.Channel()});
+      const closed=await native.invoke('change_folder_tab',{id,remove:true,position:null});
+      success=id===scopeKey && saved.items.length===1 && closed.items.length===0;
+      checks.reopen=success;
+    }
     await native.invoke('finish_smoke',{success,checks});
   }
 }
 
 async function startDesktop() {
   try {
-    const [hasRoot,testing,platformMac]=await native.invoke('startup');
+    const [hasRoot,testing,platformMac,info]=await native.invoke('startup');
     if (platformMac) document.body.classList.add('mac');
     smoke=testing;
+    startingDesktop=false;
+    if (info) {updateFolders(info);header();}
     native.invoke('editors').then(names=>{ if (names) { editorNames=names; if (editor) drawTools(); } }).catch(()=>{});
     if (hasRoot) await readFolder(false);
+    else if (folders.length) await openAvailable(folders);
+    else render();
   } catch (error) {
+    startingDesktop=false;
     failedScan(error);
     render();
   }

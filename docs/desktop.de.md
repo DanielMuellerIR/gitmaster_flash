@@ -26,21 +26,41 @@ cargo run --locked -p gmf-cli -- --list --view publish .
 cargo run --locked -p gmf-cli -- --json --filter example .
 ```
 
-**Desktop.** Ohne Pfad startet die App mit der Ordnerwahl. Ein Klick auf
-den Ordnernamen oder ⌘O bzw. Strg+O wechselt den Ordner. Zuerst erscheinen
-die Namen, dann der lokale Arbeitsstand und schließlich die gespeicherten
-Remote-Stände. Mit **N** neu einlesen. Dabei bleiben Suche, Favoriten und
-das ausgewählte Repo nach Möglichkeit erhalten. Die GitHub-Mehrfachauswahl
+**Desktop.** Beim ersten Start wählst du einen Projektordner. Danach öffnet
+die App den ersten erreichbaren Ordner in der Tableiste. Ein beim Start
+übergebener Pfad hat Vorrang. Zuerst erscheinen die Namen, dann der lokale
+Arbeitsstand und schließlich die gespeicherten Remote-Stände. Mit **N**
+liest du den Ordner neu ein. Dabei bleiben Suche, Favoriten und das
+ausgewählte Repo nach Möglichkeit erhalten. Die GitHub-Mehrfachauswahl
 wird zurückgesetzt. Abbrechen verwirft den begonnenen Scan. Sprache und
 Farbschema bleiben lokal gespeichert. Die Paletten
 stehen in [theme.css](../desktop/theme.css). Das [Original-Icon](gitmaster-flash.png)
 liefert die Motive für die App- und Fenstericons.
 
+### Ordner-Tabs
+
+- Öffne weitere Ordner mit **+**, ⌘O bzw. Strg+O oder ziehe einen Ordner ins
+  Fenster. Nach dem Einlesen erscheint rechts ein neuer Tab. Ein bereits
+  vorhandener Tab wird aktiviert und behält seinen Platz.
+- Ziehe einen Tab an die gewünschte Position. Der erste Tab bestimmt den
+  Startordner. Bei Platzmangel scrollst du mit dem Trackpad, dem Mausrad
+  oder den Pfeilen neben der Leiste. Der vollständige Pfad erscheint beim
+  Zeigen auf einen Tab und im Kontextmenü.
+- Rechtsklick oder Umschalt+F10 öffnet das Menü. **Tab entfernen** entfernt
+  nur den Eintrag aus der Liste. Nach dem letzten Tab erscheint die
+  Ordnerwahl. Mit Tastaturfokus auf einem Tab wechselt ← oder → den Ordner,
+  Alt+← oder Alt+→ verschiebt den Tab.
+
+Die App speichert die vollständigen Ordnerpfade in ihrer lokalen
+`folders.json`. Vorübergehend nicht erreichbare Ordner bleiben eingetragen.
+Beim Wechsel liest die App den Ordner lokal neu ein. Suchtext, aktuelle
+Repo-Zeile und Scrollposition werden während der Sitzung pro Tab gemerkt.
+Die GitHub-Auswahl und Freigaben werden beim Wechsel zurückgesetzt.
+
 ### Übersicht anpassen
 
-Ein einzelner Ordner lässt sich auch ins Fenster ziehen. **Aktionen** öffnet
-sich mit ⌘K, Strg+K, Leertaste oder per Rechtsklick auf ein Repo. Suche darin
-nach der gewünschten Wirkung. „Speichern“ findet **Änderungen & Commit**,
+**Aktionen** öffnet sich mit ⌘K, Strg+K, Leertaste oder per Rechtsklick
+auf ein Repo. Suche darin nach der gewünschten Wirkung. „Speichern“ findet **Änderungen & Commit**,
 „GitHub hochladen“ die ausstehenden Veröffentlichungen und „alle holen“
 die Abrufauswahl für den Ordner. Diese Suchbegriffe funktionieren auch
 im Terminal nach Drücken der Leertaste. **]** springt zum nächsten sichtbaren Repo mit

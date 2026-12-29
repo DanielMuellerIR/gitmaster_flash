@@ -25,18 +25,37 @@ cargo run --locked -p gmf-cli -- --list --view publish .
 cargo run --locked -p gmf-cli -- --json --filter example .
 ```
 
-**Desktop.** Launch without a path to choose a folder. Click the folder
-name or use ⌘O or Ctrl+O to switch folders. Names appear first, followed by
-local status and finally stored remote data. **N** rescans the folder,
+**Desktop.** Choose a project folder on first launch. On subsequent launches
+the app opens the first accessible tab. An explicit startup path takes
+precedence. Names appear first, followed by local status and finally stored
+remote data. **N** rescans the folder,
 keeping search, favorites and the current repository where possible.
 Refreshing clears the GitHub batch selection. Cancelling discards the new
 scan. The app remembers language and theme locally.
 Edit both palettes in [theme.css](../desktop/theme.css). The application
 and window icons use the [original artwork](gitmaster-flash.png).
 
+### Folder tabs
+
+- Use **+**, ⌘O or Ctrl+O, or drop a single folder onto the window. A successful
+  scan adds a tab on the right. Opening the same folder again activates its
+  existing tab without moving it.
+- Drag tabs to reorder them. The first tab sets the startup folder. If space
+  runs out, use the trackpad, mouse wheel or arrows beside the strip. Hover
+  over a tab or open its context menu to see the full path.
+- Right-click or press Shift+F10 for the menu. **Remove tab** removes only
+  the entry. Closing the last tab returns to the folder picker. When a tab
+  has focus, press ← or → to switch folders or Alt+← or Alt+→ to move it.
+
+The app stores absolute folder paths in its local `folders.json` file.
+Temporarily unavailable folders stay in the list. Switching tabs runs a
+fresh local scan. Each tab remembers its search, selected repository and
+scroll position for the session. Switching clears GitHub selections and
+approvals.
+
 ### Customize the overview
 
-Drop a single folder onto the window. Open **Actions** with ⌘K, Ctrl+K,
+Open **Actions** with ⌘K, Ctrl+K,
 Space or a right-click on a repository. Search by effect. “Save” finds
 **Changes & commit**, “GitHub upload” finds pending publications and
 “fetch all” finds the folder-wide fetch review. The same searches work
