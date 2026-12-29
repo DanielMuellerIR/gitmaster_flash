@@ -2,7 +2,11 @@ use super::{Git, Repo, display};
 use std::path::PathBuf;
 
 pub fn inspect(git: &Git, repo: &mut Repo) -> Result<(), ()> {
-    let output = git.run_git(&[
+    inspect_files(git, repo, false)
+}
+
+pub fn inspect_files(git: &Git, repo: &mut Repo, separate_renames: bool) -> Result<(), ()> {
+    let mut args = vec![
         "status",
         "--porcelain=v2",
         "--branch",
@@ -11,7 +15,11 @@ pub fn inspect(git: &Git, repo: &mut Repo) -> Result<(), ()> {
         "--untracked-files=all",
         "--ignore-submodules=none",
         "-z",
-    ])?;
+    ];
+    if separate_renames {
+        args.push("--no-renames");
+    }
+    let output = git.run_git(&args)?;
     parse(&output, repo)?;
     let dir = git.path.join(".git");
     let dir = if dir.is_file() {
@@ -66,6 +74,7 @@ fn parse(output: &[u8], repo: &mut Repo) -> Result<(), ()> {
         } else if record.is_empty() || record.starts_with(b"# ") {
             continue;
         } else if let Some(path) = record.strip_prefix(b"? ") {
+            repo.file_states.push(*b".?");
             repo.untracked += 1;
             repo.files.push(('U', display(path)));
             repo.raw_files.push(path.to_vec());
@@ -80,6 +89,7 @@ fn parse(output: &[u8], repo: &mut Repo) -> Result<(), ()> {
             let mut fields = record.splitn(count, |&b| b == b' ');
             fields.next();
             let xy = fields.next().ok_or(())?;
+            repo.file_states.push(xy.try_into().map_err(|_| ())?);
             if fields.next().ok_or(())?.starts_with(b"S") {
                 repo.modules += 1;
             }

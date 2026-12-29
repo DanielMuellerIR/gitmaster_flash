@@ -1,7 +1,7 @@
 //! Netzwerkkommandos laufen im eigenen Bare-Repo. Nur die Objektdatenbank
 //! der Arbeitskopie ist als lesbare Alternative eingebunden.
 use super::{Config, Git, Result, Ticket};
-use crate::git::Transport;
+use crate::git::{Transport, WriteTarget};
 use std::fs;
 use std::sync::atomic::AtomicBool;
 
@@ -114,7 +114,7 @@ impl<'a> Session<'a> {
         let hooks = self.work.path().join("disabled");
         git.run_git_logged(
             args,
-            Some(&Transport {
+            WriteTarget::Transport(&Transport {
                 protocol: self.protocol,
                 helper: &self.helper,
                 hooks: &hooks,
@@ -215,7 +215,7 @@ fn update_tracking(ticket: &Ticket, session: &Session) -> Result<()> {
     let update = |new: &str, old: &str| {
         git.run_git_logged(
             &["update-ref", "--no-deref", &tracking, new, old],
-            Some(&local),
+            WriteTarget::Transport(&local),
         )
     };
     let before = crate::refs::settings(&git).map_err(|_| "changed")?;

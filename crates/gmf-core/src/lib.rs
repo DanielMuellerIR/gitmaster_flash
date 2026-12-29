@@ -1,5 +1,6 @@
 //! Lokaler Scan für Desktop und CLI. Netzwerk und Änderungen sind auf die
 //! ausdrücklich angeforderte GitHub-Prüfung und Freigabe beschränkt.
+pub mod changes;
 mod git;
 pub mod publication;
 mod refs;
@@ -85,6 +86,8 @@ pub struct Repo {
     destination: Option<publication::Destination>,
     #[serde(skip)]
     raw_files: Vec<Vec<u8>>,
+    #[serde(skip)]
+    file_states: Vec<[u8; 2]>,
 }
 
 impl Repo {

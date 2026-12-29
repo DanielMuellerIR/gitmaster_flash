@@ -14,8 +14,8 @@ The Tauri app and `gmf-rs` use the same scanner in
 [`gmf-core`](../crates/gmf-core/src/lib.rs). Both run independently of Python.
 Development requires Git, Rust with Cargo and, for the desktop window, the
 [Tauri system dependencies](https://v2.tauri.app/start/prerequisites/).
-On Linux the publication confirmation dialog requires `zenity`. If the
-dialog cannot open, the app sends nothing.
+On Linux system confirmation dialogs require `zenity`. Without confirmation
+the app cancels commits, publication and changes to partial staging.
 The frontend loads local assets and has no Node build step.
 
 Run these in the project directory. Replace `.` with a folder of projects as needed.
@@ -32,13 +32,43 @@ name or use ⌘O or Ctrl+O to switch folders. Names appear first, followed by
 local status and finally stored remote data. **N** rescans the folder,
 keeping search, favorites and the current repository where possible.
 Refreshing clears the GitHub batch selection. Cancelling discards the new
-scan. Click a tracked change to view staged and unstaged diffs separately.
-Untracked files show their names only. Each diff section is limited to
-512 KiB and 4,000 lines. The app remembers language and theme locally.
+scan. The app remembers language and theme locally.
 Edit both palettes in [theme.css](../desktop/theme.css). The application
 and window icons use the [original artwork](gitmaster-flash.png).
 
-**Terminal.** Compact view starts automatically with 21 or more repositories.
+### Compare files and commit locally
+
+Open **Changes & commit** in the details panel, click a filename or press
+**C**. The left panel groups working files and staged versions. A file with
+additional edits appears in both groups.
+
+1. Select a file. **Total** compares the last commit with the working tree.
+   **Staged** shows what would go into a commit. **Unstaged** compares that
+   version with the working file. **Side by side** switches between columns
+   and a unified list.
+2. Under **Unstaged**, **Stage file** stages the entire file. Under
+   **Staged**, **Unstage file** removes it from staging and preserves the
+   working file. For a partially staged file the app asks before replacing
+   or removing the existing staged version.
+3. Check the files to commit under **Staged**. Existing staged files start
+   unchecked. Newly staged files are checked automatically. Checkboxes
+   control only the commit selection. For a rename, review and select both
+   paths to include the full move.
+4. Enter a message and choose **Create commit…** or press ⌘Enter or
+   Ctrl+Enter in the text field. Review the repo, branch, paths and message
+   in the system dialog. The app shows the commit ID after confirmation.
+   Other staged changes and subsequent edits remain intact. The commit is
+   local. GitHub publication is a separate action.
+
+Switching files or views preserves the selection and message. Reloading
+clears the selection. Closing drops the draft and keeps staging changes.
+Previews include new files. Binary files show a notice. Each comparison is
+limited to 512 KiB and 4,000 lines. See the [local safeguards](security.md#local-changes-in-the-desktop-app)
+if an action is blocked.
+
+### Terminal
+
+Compact view starts automatically with 21 or more repositories.
 `compact_from` sets the largest collection that starts in table view.
 Press **M** to switch at any time. Use `-m` or `--compact` to start with
 columns, or `--table` to start with the table. The line above the footer
@@ -50,6 +80,9 @@ summarizes the selected repo in compact view. **?** opens the symbol key.
 | Page Up / Down, Home, End | Turn pages, jump to the first or last repo |
 | Enter, Esc | Open details, go back or clear filters |
 | Space, `/` | Search actions with explanations, filter by repo or branch |
+| `A` | Compare files, use ← → to switch files |
+| `1`, `2`, `3` | Compare total, staged and unstaged changes |
+| `h`, `l` | Scroll left or right in the comparison |
 | `G`, `V` | Show pending GitHub repos, preview the selected repo locally |
 | `N`, `Q` | Rescan locally, quit |
 
@@ -58,7 +91,9 @@ table. `--list --compact` prints columns. In the table M, D, U and C mean
 modified, deleted, untracked and conflict. An exclamation mark indicates an
 incomplete check. Arrows count outgoing and incoming commits.
 
-**Publish several repositories to GitHub.** In the desktop app select
+### Publish several repositories to GitHub
+
+In the desktop app select
 repositories under **GitHub → Pending** and open **Preview**. The first
 check is local. Expand the commits and paths per repo. The preview includes
 selections hidden by filters. Clear any unwanted checkboxes.
@@ -79,7 +114,9 @@ plus available commits and paths. `checked` is always `false` offline. A
 blocked entry results in exit code 1. The Rust CLI never sends changes.
 The offline browser demo continues to work without network access.
 
-**Scripts.** `--json` provides the separate `gmf.local.v1` format with relative
+### Scripts and checks
+
+`--json` provides the separate `gmf.local.v1` format with relative
 display names, local status, branches and remote comparisons. `localMs`
 and `elapsedMs` measure time since the start of the scan. `--filter`
 matches relative paths. Supported views are `all`, `changes`, `access`,
@@ -90,9 +127,8 @@ and 2 an argument, configuration, folder or output error. Python retains
 the existing [JSON schema](json-format.md) and shell function.
 
 **Limits.** Only open trusted working copies. Installed Git can run configured
-file filters. Scans and previews read local data. The app creates no commits
-and runs no external diff or textconv drivers. It compares same-name local
-tracking refs with standard mappings. Missing local data says nothing about
+file filters. Scans and previews read local data. Comparisons run no external
+diff or textconv drivers. The scanner compares same-name local tracking refs with standard mappings. Missing local data says nothing about
 server availability. Full branch coverage, worktree and submodule analysis
 and machine comparison remain in Python. On Windows the scanner assigns Git
 to a job immediately after startup. Children started before assignment may
@@ -107,8 +143,9 @@ The Rust version never writes this file.
 Git repositories. `cargo test --workspace --locked` and
 `cargo build --workspace --locked` include Tauri. In a desktop session,
 `cargo run --locked -p gitmaster-flash -- --smoke-test .` checks the embedded
-frontend in a hidden window with at least one readable repository. Run this
-test on each target platform. Development builds are intended for local
+frontend in a hidden window with at least one readable repository. With a
+single modified test repo this also checks the file comparison. Write
+actions are disabled during this test. Run this test on each target platform. Development builds are intended for local
 testing and do not include an installer.
 
 ## Try the preview
@@ -264,7 +301,7 @@ N, U and R together. Keep implementation details in the safety guide.
 
 ### Sequence and acceptance criteria
 
-The shared scanner, interactive compact view and initial desktop GitHub
+The shared scanner, compact view, file comparison, local commits and initial desktop GitHub
 workflow are implemented. Automated transfer tests use local destinations.
 Verification with a real GitHub test project and further terminal Git
 actions remain open. The following criteria cover the full migration.

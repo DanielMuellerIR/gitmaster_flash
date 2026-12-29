@@ -12,8 +12,9 @@ the selected repository. It uses Git and the Python standard library.
 
 A [Rust version for macOS, Linux and Windows](docs/desktop.md) is in
 development. Press `M` in the terminal to switch between compact and table
-views. The Tauri app reviews outgoing commits across repositories and can
-publish verified branches to GitHub after confirmation. The instructions
+views and `A` to compare files. In the Tauri app press `C` to stage and
+commit selected files. You can also publish verified branches from several
+repos to GitHub after confirmation. The instructions
 below describe the existing Python version.
 
 ![Compact repository list with the command log underneath](docs/compact.svg)

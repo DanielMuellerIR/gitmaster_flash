@@ -19,6 +19,7 @@ const TR = (de, en) => lang === 'de' ? de : en;
 const escape = text => String(text ?? '').replace(/[&<>"']/g,
   ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
 const paths = {
+  plus: 'M12 5v14M5 12h14', minus: 'M5 12h14',
   refresh: 'M20 6v5h-5M4 18v-5h5M5 8a8 8 0 0 1 15 3M4 13a8 8 0 0 0 15 3',
   repo: 'M6 3h13v14H6a3 3 0 0 0 0 6h13v-3 M3 20V6a3 3 0 0 1 3-3 M8 7h6 M8 10h3',
   folder: 'M3 19V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1ZM3 10h18',
@@ -228,7 +229,7 @@ function table(rows) {
 function fileList(r, limit) {
   const labels = {C:TR('Konflikt','Conflict'), D:TR('Gelöscht','Deleted'), U:TR('Neu','New'), M:TR('Geändert','Modified')};
   const items = r.files.slice(0,limit).map(([code,path],i) => {
-    const diff = r.diffs?.[i] || (native && code!=='U' && !waiting());
+    const diff = r.diffs?.[i] || (native && !waiting() && !scanning);
     return `<button class="fileitem" title="${escape(path)}" data-action="file" data-id="${i}">
       ${icon('file',16)}<span>${escape(path)}</span>
       <b class="${code==='U'?'green':code==='M'?'orange':'red'}" title="${labels[code]}">${code}</b>${diff?icon('next',13):''}</button>`;
@@ -288,7 +289,9 @@ function detail() {
       tab==='files'?fileList(r,native?r.files.length:80):`<h3>${r.branches.length} Branches</h3>${branches || '<p>—</p>'}`}
     </div>
     <div class="inspectorfoot">
-      ${r.publish ? button('single','git',view==='publish'?TR('Einzelvorschau','Preview repository'):TR('GitHub-Vorschau','GitHub preview'),false,'primary') :
+      ${native && count(r) && !waiting() && view!=='publish' ?
+        button('edit','commit',TR('Änderungen & Commit','Changes & commit'),false,'primary') :
+        r.publish ? button('single','git',view==='publish'?TR('Einzelvorschau','Preview repository'):TR('GitHub-Vorschau','GitHub preview'),false,'primary') :
         button('actions','command',TR('Aktionen anzeigen','Show actions'),false,'outlined')}
     </div>`;
 }
@@ -300,7 +303,7 @@ function render(reset = false) {
   table(rows);
   detail();
   if (native) {
-    for (const control of document.querySelectorAll('[data-action="refresh"],[data-action="source"],[data-action="single"]')) {
+    for (const control of document.querySelectorAll('[data-action="refresh"],[data-action="source"],[data-action="single"],[data-action="edit"],.fileitem')) {
       control.disabled = scanning;
     }
   }
@@ -405,6 +408,9 @@ function palette() {
   const commands = [
     ...(native ? [
       ['source','folder',TR('Ordner öffnen','Open folder'),TR('Ein Repo oder mehrere Projekte lokal prüfen.','Inspect one repo or a folder of projects.'),key+'O','open ordner wechseln'],
+      ...(current() && count(current()) && !scanning ? [
+        ['edit','commit',TR('Änderungen & Commit','Changes & commit'),TR('Dateien vergleichen, vormerken und die Auswahl lokal committen.','Compare files, stage changes and commit the selection locally.'),'C','staging stage diff index commit vormerken speichern'],
+      ]:[]),
       ['refresh','refresh',TR('Lokal neu einlesen','Refresh local state'),TR('Den ganzen Ordner ohne Fetch prüfen.','Scan the entire folder without fetching.'),'N','refresh aktualisieren neu lesen'],
     ] : []),
     ['search','search',TR('Repository suchen','Search repositories'),TR('Filtert Namen und Branches beim Tippen.','Filter names and branches as you type.'),key+'F','find'],
@@ -419,7 +425,7 @@ function palette() {
     ['density','compact',TR('Zeilenhöhe ändern','Change row height'),TR('Kompakte oder normale Tabellenzeilen.','Compact or regular rows.'),'','kompakt'],
     ['help','help',TR('Hilfe & Tastatur','Help & shortcuts'),TR('Zeigt alle Tasten und Grenzen der Vorschau.','See keyboard shortcuts and preview limitations.'),'?',''],
   ].filter(([id])=>(id!=='refresh'||source.root) && (current() || !['branches','files','favorite'].includes(id)));
-  const glossary = reference().filter(([letter])=>!native||letter!=='N').map(([letter,img,name,hint,why,keywords])=>
+  const glossary = reference().filter(([letter])=>!native||!['N','C'].includes(letter)).map(([letter,img,name,hint,why,keywords])=>
     ['explain-'+letter,img,name,TR('Erklärung · ','Guide · ')+hint,letter,keywords]);
   dialog('actions',TR('Aktionen','Actions'),`<label class="search">${icon('search')}<input id="findaction" autocomplete="off" placeholder="${TR('Was möchtest du tun?','What would you like to do?')}" aria-label="${TR('Aktion suchen','Find an action')}"></label><div id="results"></div>`);
   const field = $('#findaction');
@@ -443,6 +449,7 @@ function help() {
     ['↑ ↓',TR('Vorheriges / nächstes Repo','Previous / next repository')],
     ['↵',TR('Details öffnen','Open details')],
     ['A',TR('Lokale Dateien anzeigen','Show local files')],
+    ...(native ? [['C',TR('Vergleichen, vormerken und committen','Compare, stage and commit')]]:[]),
     ['G',TR('Ausstehende GitHub-Veröffentlichungen','Pending GitHub publications')],
     ['S',TR('Repos mit Stashes','Repositories with stashes')],
     ['Esc',TR('Zurück / Suche löschen','Go back / clear search')],
@@ -463,7 +470,8 @@ function sourceDialog() {
       ${source===data?icon('check'):''}</button>`).join('')}`);
 }
 function run(action,id) {
-  if (publicationBusy) return;
+  if (publicationBusy || editor?.busy) return;
+  if (editor) {closeEditor();return;}
   if (action==='check-targets') { checkTargets(); return; }
   if (action==='send-targets') { sendTargets(); return; }
   if (modal.open) modal.close();
@@ -531,11 +539,12 @@ function run(action,id) {
       break;
     case 'preview': preview([...selected]); break;
     case 'single': preview([active]); break;
+    case 'edit': if (native && !scanning && current() && count(current())) openEditor(); break;
     case 'file': {
       const r=current(), lines = r.diffs?.[+id];
       const [code,name]=r.files[+id];
-      if (native && code!=='U' && !waiting()) {
-        openDiff(+id,name);
+      if (native && !waiting() && !scanning) {
+        openEditor(name);
         break;
       }
       dialog('file',name,lines?`<p>${TR('Beispieldaten · Änderungsvorschau','Sample data · Diff preview')}</p><pre>${lines.map(l=>`<span class="${l.startsWith('+')?'add':l.startsWith('-')?'del':''}">${escape(l)}</span>`).join('')}</pre>`:
@@ -545,12 +554,15 @@ function run(action,id) {
   }
 }
 
-modal.addEventListener('cancel',e=>{ if (publicationBusy) e.preventDefault(); });
+modal.addEventListener('cancel',e=>{
+  if (publicationBusy || editor) e.preventDefault();
+  if (editor && !editor.busy) closeEditor();
+});
 document.addEventListener('click',e=>{
   if (publicationBusy) return;
   if (e.target===modal) {
     const r=modal.getBoundingClientRect();
-    if (e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom) modal.close();
+    if (!editor && (e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom)) modal.close();
     return;
   }
   if (!e.target.closest('#sidebar,[data-action="sidebar"]')) app.classList.remove('show-nav');
@@ -605,7 +617,7 @@ document.addEventListener('keydown',e=>{
     return;
   }
   if (k===' ' && e.target.matches('button:not([data-action="repo"])')) return;
-  const action = {' ':'actions','/':'search','?':'help','a':'files','s':'stash','g':'publish','n':native?'refresh':null}[k];
+  const action = {' ':'actions','/':'search','?':'help','a':'files','c':native?'edit':null,'s':'stash','g':'publish','n':native?'refresh':null}[k];
   if (action) { e.preventDefault(); run(action); }
   else if (k==='enter' && !e.target.closest('button') && current()) showRepo(active);
 });
@@ -704,6 +716,18 @@ async function readFolder(choose) {
     let success=ok && source.phase==='complete' && rows.length===source.repos.length &&
       rows.length>0 && !source.repos.some(r=>r.unknown) && $('.brand img').naturalWidth>0 &&
       document.fonts.check('14px Geist') && $('tr.active').textContent.includes(current().name);
+    // Ein einzelnes Test-Repo mit Änderungen prüft auch den Dateivergleich.
+    // Die nativen Schreibaktionen sind während dieses Tests gesperrt.
+    if (success && rows.length===1 && current().files.length) {
+      await openEditor();
+      success=!!editor?.diff && !!$('#edit-files .chosen') && $('#commit-local').disabled &&
+        !$('#edit-files input:checked');
+      if (success && editor.data.files[editor.file].staged && editor.data.files[editor.file].unstaged) {
+        await editDiff(editor.file,'staged');
+        success=!!editor.diff && !!$('#edit-patch .patch-cell');
+      }
+      closeEditor();
+    }
     // Auch den nativen Vorschauvertrag prüfen. Der Test darf niemals einen Abruf starten.
     const pending=source.repos.findIndex(repo=>repo.publish);
     if (success && pending!==-1) {
@@ -724,21 +748,4 @@ async function startDesktop() {
     failedScan(error);
     render();
   }
-}
-
-async function openDiff(file, name) {
-  dialog('file',name,`<p id="loading-diff">${TR('Lese Änderungen…','Reading changes…')}</p>`);
-  const loader=$('#loading-diff');
-  const section=(title,body)=>body?`<h3>${title}</h3><pre>${body.trimEnd().split('\n').map(line=>
-    `<span class="${line.startsWith('+')?'add':line.startsWith('-')?'del':''}">${escape(line)}</span>`).join('')}</pre>`:'';
-  let content;
-  try {
-    const diff=await native.invoke('file_diff',{time:source.time,repo:active,file});
-    content=section(TR('Vorgemerkt','Staged'),diff.staged)+section(TR('Nicht vorgemerkt','Unstaged'),diff.unstaged);
-    if (!content) content=`<p>${TR('Keine Unterschiede mehr.','No differences remain.')}</p>`;
-  } catch (error) {
-    content=`<p>${error==='large'?TR('Diff zu groß für die Vorschau.','Diff too large for the preview.'):
-      TR('Diff nicht verfügbar. Ordner erneut einlesen.','Diff unavailable. Refresh the folder.')}</p>`;
-  }
-  if (modal.open && loader.isConnected) loader.outerHTML=content;
 }

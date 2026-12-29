@@ -14,8 +14,9 @@ Die Tauri-App und `gmf-rs` verwenden den gemeinsamen Scanner aus
 [`gmf-core`](../crates/gmf-core/src/lib.rs). Beide laufen unabhängig von
 Python. Für die Entwicklung braucht man Git, Rust mit Cargo und für das
 Fenster zusätzlich die [Tauri-Systempakete](https://v2.tauri.app/start/prerequisites/).
-Unter Linux benötigt der Bestätigungsdialog zum Veröffentlichen `zenity`.
-Kann die App den Dialog nicht öffnen, sendet sie nichts.
+Unter Linux benötigen die Systemdialoge `zenity`. Ohne Bestätigung bricht
+die App den Commit, die Veröffentlichung oder die Änderung einer
+Teilvormerkung ab.
 Die Oberfläche lädt alle Ressourcen lokal. Es gibt keinen Node-Buildschritt.
 
 Im Projektverzeichnis ausführen und `.` bei Bedarf durch den Projektordner ersetzen.
@@ -32,15 +33,46 @@ den Ordnernamen oder ⌘O bzw. Strg+O wechselt den Ordner. Zuerst erscheinen
 die Namen, dann der lokale Arbeitsstand und schließlich die gespeicherten
 Remote-Stände. Mit **N** neu einlesen. Dabei bleiben Suche, Favoriten und
 das ausgewählte Repo nach Möglichkeit erhalten. Die GitHub-Mehrfachauswahl
-wird zurückgesetzt. Abbrechen verwirft den begonnenen Scan. Geänderte
-versionierte Dateien öffnen einen Diff mit getrennten Bereichen für
-vorgemerkte und übrige Änderungen. Bei unversionierten Dateien erscheint
-nur der Name. Die Vorschau begrenzt jeden Bereich auf 512 KiB und 4.000
-Zeilen. Sprache und Farbschema bleiben lokal gespeichert. Die Paletten
+wird zurückgesetzt. Abbrechen verwirft den begonnenen Scan. Sprache und
+Farbschema bleiben lokal gespeichert. Die Paletten
 stehen in [theme.css](../desktop/theme.css). Das [Original-Icon](gitmaster-flash.png)
 liefert die Motive für die App- und Fenstericons.
 
-**Terminal.** Ab 21 Repos erscheint automatisch die Kompaktansicht.
+### Dateien vergleichen und lokal committen
+
+Öffne **Änderungen & Commit** im Detailbereich, klicke auf einen Dateinamen
+oder drücke **C**. Links siehst du die Dateien im Arbeitsverzeichnis und
+die bereits für einen Commit vorgemerkten Fassungen. Eine Datei mit
+weiteren Bearbeitungen erscheint in beiden Gruppen.
+
+1. Wähle eine Datei. **Gesamt** vergleicht den letzten Commit mit dem
+   Arbeitsverzeichnis. **Vorgemerkt** zeigt den Stand für den Commit.
+   **Nicht vorgemerkt** vergleicht diesen Stand mit der Arbeitsdatei.
+   **Nebeneinander** wechselt zwischen Spalten und einer gemeinsamen Liste.
+2. Unter **Nicht vorgemerkt** übernimmt **Vormerken** die gesamte Datei.
+   Unter **Vorgemerkt** entfernt **Vormerkung aufheben** die Vormerkung.
+   Die Arbeitsdatei bleibt dabei erhalten. Bei einer Teilvormerkung fragt
+   die App nach, bevor sie die bisher vorgemerkte Fassung ersetzt oder entfernt.
+3. Kreuze unter **Vorgemerkt** die Dateien für diesen Commit an. Bereits
+   vorhandene Vormerkungen sind anfangs abgewählt. Neu vorgemerkte Dateien
+   sind angekreuzt. Das Häkchen bestimmt nur die Commit-Auswahl. Bei einer
+   Umbenennung beide Pfade prüfen und für den vollständigen Umzug auswählen.
+4. Gib eine Nachricht ein und wähle **Commit erstellen…** oder drücke im
+   Textfeld ⌘Enter bzw. Strg+Enter. Prüfe Repo, Branch, Pfade und Nachricht
+   im Systemdialog. Nach der Bestätigung zeigt die App die Commit-ID.
+   Andere Vormerkungen und spätere Bearbeitungen bleiben erhalten.
+   Der Commit ist lokal. Für GitHub gibt es einen getrennten Ablauf.
+
+Ein Wechsel der Datei oder Ansicht behält Auswahl und Nachricht bei.
+Neu einlesen verwirft die Auswahl. Schließen verwirft den Entwurf,
+vorgenommene Änderungen am Git-Index bleiben bestehen. Die Vorschau
+zeigt auch neue Dateien. Für Binärdateien erscheint ein Hinweis. Je
+Vergleich gelten 512 KiB und 4.000 Zeilen als Obergrenzen. Bei Sperren
+helfen die [Schutzregeln für lokale Änderungen](security.de.md#lokale-änderungen-in-der-desktop-app).
+
+### Terminal
+
+Ab 21 Repos erscheint automatisch die Kompaktansicht.
 `compact_from` legt fest, bis zu welcher Anzahl die Tabelle startet.
 Mit **M** jederzeit wechseln. `-m` oder `--compact` startet direkt mit
 Spalten, `--table` mit der Tabelle. Im kompakten Modus erklärt die Zeile
@@ -52,6 +84,9 @@ Spalten, `--table` mit der Tabelle. Im kompakten Modus erklärt die Zeile
 | Bild ↑ ↓, Pos1, Ende | Blättern, zum ersten oder letzten Repo springen |
 | Enter, Esc | Details öffnen, zurückgehen oder Filter aufheben |
 | Leertaste, `/` | Aktion mit Erklärung suchen, nach Repo oder Branch filtern |
+| `A` | Dateivergleich öffnen, mit ← → die Datei wechseln |
+| `1`, `2`, `3` | Gesamt, vorgemerkt und nicht vorgemerkt vergleichen |
+| `h`, `l` | Im Vergleich nach links oder rechts scrollen |
 | `G`, `V` | Ausstehende GitHub-Repos zeigen, lokale Vorschau des gewählten Repos öffnen |
 | `N`, `Q` | Lokal neu einlesen, beenden |
 
@@ -61,7 +96,9 @@ M, D, U und C für geändert, gelöscht, unversioniert und Konflikt. Ein
 Ausrufezeichen kennzeichnet eine unvollständige Prüfung. Die Pfeile zählen
 ausgehende und eingehende Commits.
 
-**Mehrere Repos auf GitHub veröffentlichen.** In der Desktop-App unter
+### Mehrere Repos auf GitHub veröffentlichen
+
+In der Desktop-App unter
 **GitHub → Ausstehend** Repos markieren und **Vorschau** öffnen. Die erste
 Prüfung bleibt lokal. Klappe je Repo die Commits und Pfade auf. Auch
 ausgeblendete Auswahlen bleiben sichtbar. Entferne Häkchen bei Bedarf.
@@ -82,7 +119,9 @@ lokale Commit-ID sowie die ermittelten Commits und Pfade. `checked` ist
 offline immer `false`. Eine Sperre ergibt Exit-Code 1. Die Rust-CLI sendet
 nichts. Die Offline-Demo im Browser arbeitet weiterhin ohne Netzwerkzugriff.
 
-**Skripte.** `--json` liefert das eigene Format `gmf.local.v1` mit relativen
+### Skripte und Prüfungen
+
+`--json` liefert das eigene Format `gmf.local.v1` mit relativen
 Anzeigenamen, lokalen Messwerten, Branches und Remote-Vergleichen.
 `localMs` und `elapsedMs` messen ab Scanbeginn. `--filter` sucht im relativen
 Pfad. Mögliche Ansichten sind `all`, `changes`, `access`, `github`, `publish`
@@ -94,7 +133,7 @@ Konfigurations-, Ordner- oder Ausgabefehler. Das bisherige
 
 **Grenzen.** Nur vertrauenswürdige Arbeitskopien öffnen. Das installierte
 Git kann z. B. konfigurierte Dateifilter ausführen. Scan und Vorschau lesen
-lokal. Es gibt keinen Commit und keine externen Diff- oder Textconv-Treiber.
+lokal. Der Dateivergleich nutzt keine externen Diff- oder Textconv-Treiber.
 Der Vergleich nutzt gleichnamige lokale Tracking-Refs mit Standardzuordnung.
 Fehlende lokale Daten sagen nichts über die Erreichbarkeit des Servers aus.
 Vollständige Branch-Abdeckung, Worktree- und Submodulanalyse sowie der
@@ -112,7 +151,9 @@ Git-Repos. `cargo test --workspace --locked` und `cargo build --workspace --lock
 beziehen Tauri ein. In einer grafischen Sitzung prüft
 `cargo run --locked -p gitmaster-flash -- --smoke-test .` die eingebettete
 Oberfläche mit mindestens einem lesbaren Repo in einem unsichtbaren Fenster.
-Diesen Test auf jeder Zielplattform ausführen. Ein lokaler Entwicklungsbuild
+Mit einem einzelnen geänderten Test-Repo wird zusätzlich der Dateivergleich
+geprüft. Schreibaktionen bleiben im Test deaktiviert. Diesen Test auf jeder
+Zielplattform ausführen. Ein lokaler Entwicklungsbuild
 enthält keinen Installer und ist für lokale Tests vorgesehen.
 
 ## Den Entwurf ausprobieren
@@ -276,7 +317,7 @@ Sicherheitsleitfaden pflegen.
 
 ### Reihenfolge und Abnahme
 
-Der gemeinsame Scan, die interaktive Kompaktansicht und der erste
+Der gemeinsame Scan, Kompaktansicht, Dateivergleich, lokale Commits und der erste
 GitHub-Ablauf in der Desktop-App sind umgesetzt. Die automatisierten
 Übertragungstests verwenden lokale Testziele. Noch ausstehend sind unter
 anderem die Prüfung mit einem echten GitHub-Testprojekt und die weiteren

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager, State, ipc::Channel};
+mod editor;
 mod publish;
 
 #[derive(Default)]
@@ -15,6 +16,7 @@ struct Workspace {
     cancelled: Arc<AtomicBool>,
     busy: AtomicBool,
     pending: Mutex<Option<publish::Pending>>,
+    editor: Mutex<Option<editor::Session>>,
     smoke: bool,
 }
 
@@ -55,6 +57,7 @@ async fn scan(
             *current = candidate;
         }
         *state.pending.lock().unwrap() = None;
+        *state.editor.lock().unwrap() = None;
         *state.last.lock().unwrap() = Some(Arc::new(data.clone()));
         Ok(Some(data))
     })
@@ -127,6 +130,10 @@ fn main() {
             scan,
             cancel_scan,
             file_diff,
+            editor::open_changes,
+            editor::change_diff,
+            editor::stage_change,
+            editor::commit_changes,
             publish::preview_publication,
             publish::check_publication,
             publish::confirm_publication,

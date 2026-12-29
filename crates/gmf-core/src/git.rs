@@ -1,6 +1,6 @@
 //! Nicht interaktive Git-Aufrufe. Nur der isolierte Transport darf ein Protokoll freigeben.
 use super::Config;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +12,13 @@ pub(crate) struct Transport<'a> {
     pub protocol: &'a str,
     pub helper: &'a str,
     pub hooks: &'a Path,
+}
+pub(crate) enum WriteTarget<'a> {
+    Transport(&'a Transport<'a>),
+    Local {
+        index: Option<&'a Path>,
+        input: &'a [u8],
+    },
 }
 
 pub(crate) struct Git<'a> {
@@ -43,9 +50,9 @@ impl Git<'_> {
     pub fn run_git_logged(
         &self,
         args: &[&str],
-        transport: Option<&Transport<'_>>,
+        target: WriteTarget<'_>,
     ) -> Result<Vec<u8>, &'static str> {
-        let (code, out) = self.execute(args, None, transport)?;
+        let (code, out) = self.execute(args, None, Some(target))?;
         if code == 0 { Ok(out) } else { Err("git") }
     }
 
@@ -53,7 +60,7 @@ impl Git<'_> {
         &self,
         args: &[&str],
         file: Option<&std::ffi::OsStr>,
-        transport: Option<&Transport<'_>>,
+        target: Option<WriteTarget<'_>>,
     ) -> Result<(i32, Vec<u8>), &'static str> {
         if self.cancelled.load(Ordering::Relaxed) {
             return Err("git");
@@ -93,7 +100,37 @@ impl Git<'_> {
             .env("GIT_ALLOW_PROTOCOL", "")
             .env("GIT_NO_REPLACE_OBJECTS", "1")
             .env("LC_ALL", "C");
-        if let Some(t) = transport {
+        if let Some(WriteTarget::Local { index, input }) = target {
+            if let Some(path) = index {
+                // Git für Windows erwartet in GIT_INDEX_FILE einen Laufwerks-
+                // oder UNC-Pfad, keinen Win32-Gerätepfad aus canonicalize().
+                #[cfg(windows)]
+                let path = {
+                    let raw = path.to_str().ok_or("path")?;
+                    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+                        format!("//{unc}").replace('\\', "/")
+                    } else {
+                        raw.trim_start_matches(r"\\?\").replace('\\', "/")
+                    }
+                };
+                cmd.env("GIT_INDEX_FILE", path);
+            }
+            if !input.is_empty() {
+                // Keine Commit-Texte in der Prozessliste. Auch große Pfadlisten
+                // dürfen die Timeout-Schleife nicht beim Schreiben blockieren.
+                let mut stream = tempfile::tempfile().map_err(|_| "scratch")?;
+                stream
+                    .write_all(input)
+                    .and_then(|_| stream.rewind())
+                    .map_err(|_| "scratch")?;
+                cmd.stdin(stream);
+            }
+            cmd.env("GIT_LITERAL_PATHSPECS", "1")
+                .env("GIT_ASKPASS", "")
+                .env("SSH_ASKPASS", "")
+                .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"]);
+        }
+        if let Some(WriteTarget::Transport(t)) = target {
             // Keine Repo-Konfiguration, keine URL-Umschreibung und kein Anmeldedialog.
             cmd.env("GIT_CONFIG_NOSYSTEM", "1")
                 .env("GIT_CONFIG_GLOBAL", t.hooks.join("empty.conf"))
@@ -128,7 +165,7 @@ impl Git<'_> {
         }
 
         #[cfg(unix)]
-        if transport.is_some() {
+        if target.is_some() {
             use std::os::unix::process::CommandExt;
             // SAFETY: setsid ist async-signal-sicher. Keine Passwortabfrage über /dev/tty.
             unsafe {

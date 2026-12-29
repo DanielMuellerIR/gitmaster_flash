@@ -2,6 +2,7 @@ use clap::{Parser, ValueEnum};
 use gmf_core::{Config, Remote, Repo};
 use std::io::{self, IsTerminal, Write};
 mod compact;
+mod diff;
 mod publication;
 mod terminal;
 use std::path::PathBuf;

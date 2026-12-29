@@ -11,6 +11,7 @@ use std::io;
 
 #[derive(Clone, Copy)]
 enum Action {
+    Compare,
     Filter(View),
     Layout,
     Help,
@@ -42,6 +43,11 @@ fn actions(de: bool) -> Vec<(Action, &'static str, &'static str)> {
                 "Ausgehende Commits und Dateien lokal prüfen",
             ),
             (Search, "Suchen", "Nach Repository oder Branch filtern"),
+            (
+                Compare,
+                "Dateivergleich · A",
+                "Diff der vorgemerkten und übrigen Änderungen lesen",
+            ),
             (
                 Filter(Publish),
                 "GitHub · Ausstehend",
@@ -95,6 +101,11 @@ fn actions(de: bool) -> Vec<(Action, &'static str, &'static str)> {
             ),
             (Search, "Search", "Filter by repository or branch"),
             (
+                Compare,
+                "Compare files · A",
+                "Read the diff of staged and unstaged changes",
+            ),
+            (
                 Filter(Publish),
                 "GitHub · Pending",
                 "Review pending publications without pushing",
@@ -133,6 +144,7 @@ fn actions(de: bool) -> Vec<(Action, &'static str, &'static str)> {
 
 #[derive(PartialEq)]
 enum Mode {
+    Comparison,
     Browse,
     Search,
     Palette,
@@ -164,6 +176,7 @@ fn interact(
     let mut offset = 0u16;
     let mut horizontal = 0u16;
     let mut info: Vec<String> = Vec::new();
+    let mut viewer: Option<super::diff::Viewer> = None;
     let mut search = String::new();
     let mut action_query = String::new();
     let mut notice = "";
@@ -189,6 +202,8 @@ fn interact(
             .filter(|(cmd, name, hint)| {
                 (!matches!(cmd, Action::Details) || current.is_some())
                     && (!matches!(cmd, Action::Preview) || current.is_some_and(|r| r.publish))
+                    && (!matches!(cmd, Action::Compare)
+                        || current.is_some_and(|r| !r.files.is_empty()))
                     && action_query.split_whitespace().all(|word| {
                         format!("{name} {hint}")
                             .to_lowercase()
@@ -212,8 +227,9 @@ fn interact(
         let mut table_page = 1;
         term.draw(|frame| {
             let area = frame.area();
-            let summary =
-                compact && !matches!(mode, Mode::Details | Mode::Info) && area.height >= 6;
+            let summary = compact
+                && !matches!(mode, Mode::Details | Mode::Info | Mode::Comparison)
+                && area.height >= 6;
             let [header, content, context, footer] = Layout::vertical([
                 Constraint::Length(if area.height > 8 { 2 } else { 1 }),
                 Constraint::Min(1),
@@ -265,7 +281,11 @@ fn interact(
                     context,
                 );
             }
-            if mode == Mode::Info {
+            if let Some(view) = &viewer
+                && mode == Mode::Comparison
+            {
+                view.draw(frame, content, &mut offset, &mut horizontal);
+            } else if mode == Mode::Info {
                 let lines: Vec<Line> = info
                     .iter()
                     .enumerate()
@@ -361,6 +381,14 @@ fn interact(
                 frame.render_stateful_widget(table, content, &mut table_state);
             }
             let footer_text = match mode {
+                Mode::Comparison => Line::from(tr(
+                    " ←→ Datei  1 Gesamt  2 Vorgemerkt  3 Übrige  ↑↓ Scrollen  Esc Zurück",
+                    " ←→ File  1 Total  2 Staged  3 Unstaged  ↑↓ Scroll  Esc Back",
+                )),
+                Mode::Details if current.is_some_and(|r| !r.files.is_empty()) => Line::from(tr(
+                    " A Dateivergleich   ↑↓ ←→ Scrollen   Esc Zurück",
+                    " A Compare files   ↑↓ ←→ Scroll   Esc Back",
+                )),
                 Mode::Search => Line::from(format!(" / {search}▏   ↵ OK   Esc")),
                 Mode::Info | Mode::Details => Line::from(tr(
                     " ↑↓ ←→ Scrollen   Esc Zurück",
@@ -485,7 +513,30 @@ fn interact(
                 }
                 _ => {}
             },
-            Mode::Info | Mode::Details => match key.code {
+            Mode::Info | Mode::Details | Mode::Comparison => match key.code {
+                Char('a' | 'A')
+                    if mode == Mode::Details && current.is_some_and(|r| !r.files.is_empty()) =>
+                {
+                    action = Some(Action::Compare)
+                }
+                Esc | Enter | Char('q') if mode == Mode::Comparison => {
+                    viewer = None;
+                    mode = Mode::Browse;
+                }
+                Left | Right | Char('1'..='3') if mode == Mode::Comparison => {
+                    if let Some(view) = &mut viewer {
+                        match key.code {
+                            Left => view.change(-1, None),
+                            Right => view.change(1, None),
+                            Char(c) => view.change(0, Some(c as usize - '1' as usize)),
+                            _ => {}
+                        }
+                        offset = 0;
+                        horizontal = 0;
+                    }
+                }
+                Char('h') if mode == Mode::Comparison => horizontal = horizontal.saturating_sub(12),
+                Char('l') if mode == Mode::Comparison => horizontal = horizontal.saturating_add(12),
                 Esc | Enter | Char('q') => mode = Mode::Browse,
                 Up => offset = offset.saturating_sub(1),
                 Down => offset = offset.saturating_add(1),
@@ -496,6 +547,9 @@ fn interact(
                 _ => {}
             },
             Mode::Browse => match key.code {
+                Char('a' | 'A') if current.is_some_and(|r| !r.files.is_empty()) => {
+                    action = Some(Action::Compare)
+                }
                 Char('?') => action = Some(Action::Help),
                 Char('v' | 'V') if current.is_some_and(|r| r.publish) => {
                     action = Some(Action::Preview)
@@ -528,6 +582,22 @@ fn interact(
         let Some(command) = action else { continue };
         mode = Mode::Browse;
         match command {
+            Action::Compare => {
+                viewer = current
+                    .and_then(|row| data.repos.iter().position(|r| std::ptr::eq(r, *row)))
+                    .and_then(|index| data.changes(index).ok())
+                    .and_then(|changes| super::diff::Viewer::new(changes, de));
+                if viewer.is_some() {
+                    mode = Mode::Comparison;
+                    offset = 0;
+                    horizontal = 0;
+                } else {
+                    notice = tr(
+                        " Keine Dateien verfügbar · N Neu einlesen",
+                        " No files available · N Refresh",
+                    );
+                }
+            }
             Action::Layout => compact = !compact,
             Action::Help => {
                 info = if de {
@@ -538,6 +608,7 @@ fn interact(
                         " ↑↓    Repo wählen     ←→  Spalte wechseln",
                         " Home / Ende     Erstes und letztes Repo     Bild ↑↓  Blättern",
                         " ↵     Details         /   Repo oder Branch suchen",
+                        " A     Dateivergleich  1/2/3 Ebenen    H/L  Seitlich scrollen",
                         " G     GitHub ausstehend     V   Lokale Vorschau",
                         " N     Neu einlesen    Esc Zurück     Q  Beenden",
                         "",
@@ -556,6 +627,7 @@ fn interact(
                         " ↑↓    Select repository     ←→  Change column",
                         " Home / End    First and last repo    Page ↑↓  Change page",
                         " ↵     Details         /   Search repository or branch",
+                        " A     File diff       1/2/3 Layers    H/L  Scroll sideways",
                         " G     Pending on GitHub     V   Local preview",
                         " N     Refresh         Esc Back    Q Quit",
                         "",

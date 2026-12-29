@@ -9,7 +9,7 @@ Fetch, Pull und Push verwenden geprüfte Ziele und eindeutige Refs. Die Schutzre
 [Desktop-App und Rust-CLI](desktop.de.md) lesen beim Start und in der
 Vorschau ausschließlich lokale Git-Daten. Nur die Desktop-App bietet die
 getrennten Schritte zum Abruf bei GitHub und zur Veröffentlichung an.
-Die weiteren Kapitel beschreiben die Python-Version.
+Ab „Fetch und Scan-Zustand“ beschreibt dieser Leitfaden die Python-Version.
 
 - Die aktuelle Arbeitskopie braucht einen sauberen, benannten Branch und
   genau ein eindeutiges GitHub-Ziel. Unterstützt sind Standardzuordnungen
@@ -42,6 +42,36 @@ Die weiteren Kapitel beschreiben die Python-Version.
   Nach Erfolg kann die Nachführung des lokalen Tracking-Refs scheitern.
   Dann genügt ein Abruf. Bei unklarem Ausgang vor einem neuen Versuch den
   Serverstand klären. Die App wiederholt den Push nicht automatisch.
+
+### Lokale Änderungen in der Desktop-App
+
+Der [Dateivergleich](desktop.de.md#dateien-vergleichen-und-lokal-committen)
+zeigt die Unterschiede zwischen letztem Commit, Index und Arbeitsdatei.
+Der Index ist Gits Vormerkung für den nächsten Commit. Nur reguläre
+Dateien in vertrauenswürdigen Arbeitskopien bearbeiten. Git kann die
+konfigurierten Dateifilter ausführen. Die App startet beim Vergleich keine
+externen Diff- oder Textconv-Treiber.
+
+- Vor dem Vormerken prüft der Kern erneut Branch, Commit-ID, Index und
+  ausgewählte Arbeitsdatei. Git bearbeitet eine Kopie des Index. Erst wenn
+  sich genau der freigegebene Eintrag geändert hat, ersetzt die App den
+  Index unter der Git-Sperre. Vormerken erfasst die gesamte Datei.
+  Teilvormerkungen lassen sich im Terminal anlegen.
+- Die Commit-Auswahl enthält ausschließlich vorgemerkte Fassungen. Die
+  App baut den neuen Baum in einem temporären Index aus dem bisherigen
+  Commit und den ausgewählten Einträgen auf. Beim Erstcommit ist der
+  Ausgangsbaum leer. Die App prüft die Liste sämtlicher betroffener Pfade,
+  einschließlich Löschungen, und aktualisiert nur den benannten Branch
+  mit dem erwarteten Vorgänger. Der echte Index bleibt beim Commit erhalten.
+- Konflikte, laufende Git-Vorgänge, ein abgelöster HEAD, verknüpfte Worktrees,
+  ein geteilter oder ausgedünnter Index sowie besondere Index-Markierungen
+  können Schreibaktionen sperren. Bei aktiven Commit-Hooks oder
+  `commit.gpgSign` den Commit mit der gewohnten Git-Umgebung ausführen.
+  Die App schaltet solche Vorgaben nicht aus.
+- Während der Bestätigung und Übernahme keine parallelen Änderungen
+  vornehmen. Arbeitsdateien, HEAD und Branch lassen sich nicht gemeinsam
+  atomar sperren. Bei einem unklaren Ausgang zuerst `git status` und
+  `git log -1` prüfen. Die App wiederholt keine Schreibaktion automatisch.
 
 ## Fetch und Scan-Zustand
 

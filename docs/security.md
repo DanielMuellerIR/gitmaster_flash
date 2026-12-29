@@ -8,8 +8,8 @@ Fetch, pull and push use checked target identities and explicit refs. The safegu
 
 The [desktop app and Rust CLI](desktop.md) only read local Git data at
 startup and in previews. Only the desktop app offers separate steps to
-check targets on GitHub and publish changes. The remaining sections
-describe the Python version.
+check targets on GitHub and publish changes. Sections starting with
+“Fetch and scan state” describe the Python version.
 
 - The working copy needs a clean, named branch and one unambiguous GitHub
   destination. Standard mappings and matching fetch and push addresses are
@@ -37,6 +37,33 @@ describe the Python version.
   ID. No tags or new branches are sent. If updating the local tracking ref
   fails after a successful push, fetch again. Check the server before retrying
   an uncertain result. The app never retries a push automatically.
+
+### Local changes in the desktop app
+
+The [file comparison](desktop.md#compare-files-and-commit-locally)
+shows the differences between the last commit, index and working file.
+The index is Git’s staging area for the next commit. Edit regular files
+in trusted working copies only. Git can run configured file filters.
+Comparisons run no external diff or textconv drivers.
+
+- Before staging, the core rechecks the branch, commit ID, index and
+  selected working file. Git edits a copy of the index. The app replaces
+  the index under Git’s lock only when the approved entry is the sole
+  change. Staging covers the entire file. Use the terminal for partial staging.
+- Commit selections include only staged versions. The app constructs
+  the new tree in a temporary index from the previous commit and the
+  selected entries. An initial commit starts from an empty tree. The app
+  checks the complete set of affected paths, including deletions, and
+  updates only the named branch with the expected previous ID. The real
+  index stays intact during the commit.
+- Conflicts, Git operations in progress, a detached HEAD, linked worktrees,
+  split or sparse indexes and special index flags can block writes. Use your
+  normal Git environment to commit when commit hooks or `commit.gpgSign`
+  are active. The app does not disable these policies.
+- Avoid concurrent changes during confirmation and execution. Working
+  files, HEAD and the branch cannot all be locked atomically. If the
+  outcome is uncertain, check `git status` and `git log -1` first. The app
+  never retries a write automatically.
 
 ## Fetch and scan state
 

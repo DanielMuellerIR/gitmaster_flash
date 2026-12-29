@@ -273,3 +273,66 @@ dialog[data-page="publication"] .primary { gap: 4px; }
 .publication-list summary { cursor: pointer; color: var(--brand); font-size: 13px; font-weight: 550; margin-top: 6px; }
 .publication-list :is(ul,ol) { padding-left: 24px; font-size: 13px; }
 .publication-list li { margin: 5px 0; overflow-wrap: anywhere; }
+
+/* Dateiliste und Vergleich bleiben unabhängig von der Commit-Nachricht scrollbar. */
+dialog[open][data-page="changes"] {
+  width: min(1190px,96vw); height: min(820px,93vh); max-width: 96vw; max-height: 93vh;
+  display: grid; grid-template-columns: minmax(0,1fr) auto; grid-template-rows: auto minmax(0,1fr) auto auto;
+  padding: 0; overflow: hidden;
+}
+dialog[data-page="changes"] .dialogtitle { grid-row: 1; grid-column: 1 / 3; margin: 0; padding: 14px 18px; gap: 12px; }
+dialog[data-page="changes"] .dialogtitle h2 { font-size: 17px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 54%; }
+#edit-head { grid-area: 1 / 2; align-self: center; display: flex; align-items: center; gap: 6px; margin-right: 60px; color: var(--dim); }
+#edit-head code { max-width: min(22vw,260px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#edit-reload { margin-left: 9px; }
+#edit-main { grid-column: 1 / 3; min-height: 0; display: grid; grid-template-columns: clamp(205px,24vw,292px) minmax(0,1fr); border-block: 1px solid var(--line); }
+#edit-files { overflow: auto; padding: 0 10px 24px; background: var(--side); border-right: 1px solid var(--line); }
+#edit-files p { margin: 7px 10px; }
+.change-group { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 13px 8px 5px; min-height: 46px; }
+.change-group em { margin-left: 5px; font-style: normal; font-size: 11px; }
+.change-group .pick-all { color: var(--brand); min-height: 26px; font-size: 12px; padding-inline: 5px; }
+.change-row { display: flex; align-items: center; gap: 5px; padding-left: 8px; border-radius: 7px; color: var(--dim); }
+.change-row input { margin: 0; accent-color: var(--action); width: 15px; height: 15px; cursor: pointer; flex: none; }
+.change-row .icon { width: 15px; }
+.change-row button { flex: 1; padding: 8px 7px 8px 3px; justify-content: space-between; text-align: left; min-width: 0; font-size: 13px; white-space: normal; }
+.change-row b { font: 550 12px var(--mono); }
+.change-row:hover { background: var(--hover); }
+.change-row.chosen { background: var(--active); color: var(--brand); }
+.change-row.chosen button { color: var(--text); background: transparent; }
+#edit-preview { display: grid; grid-template-rows: auto auto minmax(0,1fr); min-width: 0; min-height: 0; }
+.edit-bar, #edit-layers { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.edit-bar { padding: 12px 15px 3px; justify-content: space-between; }
+.edit-bar + .edit-bar { padding-block: 4px 11px; border-bottom: 1px solid var(--line); }
+.edit-bar button { min-height: 29px; font-size: 12px; padding: 0 9px; color: var(--dim); }
+.edit-bar button[aria-pressed=true] { color: var(--brand); background: var(--tint); font-weight: 580; }
+#edit-path { font: 540 13px var(--mono); min-width: 0; flex: 1; overflow-wrap: anywhere; }
+#toggle-stage { color: var(--brand); font-weight: 550; }
+#toggle-stage[hidden] { display: none; }
+#edit-patch { overflow: auto; font: 12.5px/1.76 var(--mono); tab-size: 4; }
+#edit-patch p { padding: 12px 19px; font-family: Geist, sans-serif; }
+.patch-cell { display: flex; align-items: baseline; min-width: 0; }
+.patch-cell > i { flex: none; min-width: 4.2em; padding-inline: .5em .9em; text-align: right; font-size: 11px; font-style: normal; user-select: none; opacity: .73; }
+.patch-cell span { white-space: pre-wrap; min-width: 0; padding: 0 10px 0 6px; }
+.patch-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.patch-pair > :last-child { border-left: 1px solid var(--line); }
+.patch-hunk, .patch-meta { padding: 5px 16px; background: var(--side); font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
+.patch-meta { background: var(--bg); }
+#edit-footer { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 20px; align-items: center; grid-column: 1 / 3; padding: 16px 21px 8px; }
+#edit-footer label { font-size: 14px; font-weight: 600; }
+#commit-count { display: block; font-size: 12px; margin-top: 3px; color: var(--dim); }
+#commit-text { resize: none; background: var(--bg); color: var(--text); padding: 9px 12px; border-radius: 8px; font: inherit; font-size: 13px; border: 1px solid var(--line); }
+#commit-text:focus-visible { outline: 2px solid var(--brand); outline-offset: -1px; }
+#commit-local { min-height: 37px; }
+#edit-notice { grid-column: 1 / 3; padding: 0 21px 14px; font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
+#edit-notice.orange { color: var(--orange); }
+.commit-ok { display: flex; gap: 12px; align-items: start; padding: 16px; border-radius: 10px; background: var(--good); color: var(--green); }
+.commit-ok p { margin: 2px 0 6px; color: var(--text); }
+@media (max-width: 850px) {
+  #edit-footer { grid-template-columns: minmax(0,1fr) auto; gap: 8px 14px; }
+  #edit-footer > div { grid-column: 1 / 3; display: flex; justify-content: space-between; }
+  .edit-bar { padding-inline: 9px; }
+  .edit-bar button { padding: 0 6px; }
+  .change-group h3 { letter-spacing: .03em; }
+  #edit-patch { font-size: 11px; }
+  .patch-cell > i { min-width: 3.2em; padding-inline: .3em; }
+}

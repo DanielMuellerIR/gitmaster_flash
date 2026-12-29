@@ -13,8 +13,9 @@ Gitmaster Flash verwendet die Python-Standardbibliothek und Git.
 
 Die [Rust-Version für macOS, Linux und Windows](docs/desktop.de.md) ist in
 Entwicklung. Im Terminal wechselt `M` zwischen Kompaktansicht und Tabelle.
-Die Tauri-App zeigt ausgehende Commits für mehrere Repos und kann geprüfte
-Branches nach Bestätigung auf GitHub veröffentlichen. Die folgenden
+`A` öffnet dort den Dateivergleich. In der Tauri-App öffnet `C` die
+Dateiauswahl zum Vormerken und Committen. Geprüfte Branches mehrerer Repos
+lassen sich nach Bestätigung gemeinsam auf GitHub veröffentlichen. Die folgenden
 Anleitungen beschreiben die bisherige Python-Version.
 
 ![Kompakte Repo-Liste mit dem Befehlsprotokoll darunter](docs/compact.de.svg)
