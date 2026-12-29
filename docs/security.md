@@ -6,9 +6,11 @@ Fetch, pull and push use checked target identities and explicit refs. The safegu
 
 ## Rust version
 
-The [desktop app and Rust CLI](desktop.md) only read local Git data at
-startup and in previews. Only the desktop app offers separate steps to
-check targets on GitHub and publish changes. Sections starting with
+The [desktop app and Rust CLI](desktop.md) only read local Git data on
+startup and in previews. Both separate checking a target on GitHub from
+publishing. Native list and JSON output never send changes. The explicit
+`--classic` entry point uses the Python rules including its fetch options.
+Sections starting with
 “Fetch and scan state” describe the Python version.
 
 - The working copy needs a clean, named branch and one unambiguous GitHub
@@ -38,7 +40,36 @@ check targets on GitHub and publish changes. Sections starting with
   fails after a successful push, fetch again. Check the server before retrying
   an uncertain result. The app never retries a push automatically.
 
+### Fetch and private sync
+
+The preview pins the current local branch and an existing direct tracking
+ref with the same name. Only unambiguous standard mappings with identical
+fetch and push addresses qualify. Private destinations support simple SSH
+and HTTPS addresses without credentials. Custom ports, URL rewriting and
+special settings may block an operation. Pull and private push require an
+entry in `sync_remote_hosts`. GitHub and its subdomains are excluded.
+SSH aliases configured for sync must point to the intended private server.
+
+- An approved fetch may add objects to the local object database. An
+  isolated bare repository fetches only the displayed branch. The tracking
+  ref can only move to a descendant with its expected previous ID and
+  without following symbolic refs.
+- Pull and private push require a clean working copy. The app checks the
+  target, branch, HEAD and expected server tip again immediately before
+  transfer. Pull fast-forwards to the exact reviewed commit without
+  autostash or overwriting ignored files. Push pins the target ID with a
+  lease. Public GitHub targets use the separate publication workflow.
+- Cancelling remaining fetches preserves completed ones. Each repo is
+  checked independently. Uncertain actions are never retried automatically.
+
 ### Local changes in the desktop app
+
+Staging and commit rules also apply in the Rust terminal. Quick Look reads
+the working file even when viewing a staged diff. Only existing regular
+files inside the repository may be passed to the file manager or chosen
+application. Choose trusted editors in the system dialog. The WebView
+passes file indices and fixed actions. Editor paths are kept in local app
+settings. The viewer treats HTML and SVG as plain text.
 
 The [file comparison](desktop.md#compare-files-and-commit-locally)
 shows the differences between the last commit, index and working file.

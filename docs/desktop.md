@@ -2,11 +2,9 @@
 
 [English](desktop.md) · [Deutsch](desktop.de.md) · [Overview](../README.md)
 
-As of 2026-12-29, the goal is a shared desktop app for macOS, Linux and
-Windows. The graphical overview will be the main entry point for everyday use.
-The interactive terminal, shell function and scriptable CLI will remain
-available. Priorities are fast orientation, discoverable actions and reviewing
-several GitHub publications together.
+The desktop app and terminal share one Rust core. Both start locally.
+Network operations require a user action. The bundled Python modules
+remain available for existing SSH workflows and scripts.
 
 ## Run the Rust version
 
@@ -36,11 +34,42 @@ scan. The app remembers language and theme locally.
 Edit both palettes in [theme.css](../desktop/theme.css). The application
 and window icons use the [original artwork](gitmaster-flash.png).
 
+### Customize the overview
+
+Drop a single folder onto the window. Open **Actions** with ⌘K, Ctrl+K,
+Space or a right-click on a repository. Search by effect. “Save” finds
+**Changes & commit**, “GitHub upload” finds pending publications and
+“fetch all” finds the folder-wide fetch review. The same searches work
+in the terminal after pressing Space. **]** selects the
+next visible repository needing attention. The footer counts hidden issues.
+
+Use the sliders next to Refresh to open **Customize view**. Choose and
+reorder columns, sort by priority, date or outgoing commits and optionally
+rescan when the app regains focus. **Outgoing** is the largest measured lead
+over any single remote. Drag the dividers or focus one and use ← and →.
+Double-click to restore the default width.
+
+Window placement, density, columns, pane widths and appearance are saved
+locally. Selections and approvals are never saved. Favorites, sort order and
+view are specific to the folder. **Since start** compares current repositories
+with the first scan of that folder. It compares Git state and path lists.
+Further edits within an already modified file may look the same. Press
+⌘J or Ctrl+J for session activity.
+
 ### Compare files and commit locally
 
-Open **Changes & commit** in the details panel, click a filename or press
-**C**. The left panel groups working files and staged versions. A file with
-additional edits appears in both groups.
+Open **Changes & commit**, click a filename in the inspector or press **C**.
+The comparison replaces the table. Working files and staged versions appear
+on the right. A file with further edits appears in both groups. Click a row
+or use ↑ and ↓ to move through changes. Arrow keys still move the cursor
+in the message field. Use **Esc** or **Overview** to return to the table.
+
+The toolbar above the diff acts on the current **working file**. Reveal it
+in Finder, Explorer or the Linux file manager or open it in Fastra or
+VSCodium. Use the sliders to choose or reset either application.
+**Quick Look** or Space in the comparison toggles the working file preview.
+It shows the first 512 KiB of UTF-8 text or PNG, JPEG, GIF and WebP files up
+to 8 MiB. Deleted files and symbolic links cannot be opened externally.
 
 1. Select a file. **Total** compares the last commit with the working tree.
    **Staged** shows what would go into a commit. **Unstaged** compares that
@@ -84,7 +113,19 @@ summarizes the selected repo in compact view. **?** opens the symbol key.
 | `1`, `2`, `3` | Compare total, staged and unstaged changes |
 | `h`, `l` | Scroll left or right in the comparison |
 | `G`, `V` | Show pending GitHub repos, preview the selected repo locally |
-| `N`, `Q` | Rescan locally, quit |
+| `C` | Edit local changes. ← and → change files, 1 to 3 change layers |
+| `+`, `-` | Stage or unstage a whole file. Review, repeat the sign and press Enter |
+| Space, `C` in edit mode | Select a staged version, enter a message and confirm with `commit` |
+| `X`, `B` | Mark a GitHub repository, review all marks including hidden ones |
+| `N`, `U`, `R` | Rescan locally, choose a remote, review all eligible targets in the folder |
+| `L`, `P` | Review a fast-forward or push to the private sync remote |
+| Tab, `Q` | Show activity, quit |
+
+Space in the overview searches commands with brief explanations.
+Page Up and Page Down scroll through longer changes. For optional shell
+directory changes, source `gmf-rs.zsh` and run `gmfr`. Enter then changes to
+the selected repository on exit and **I** opens details. The existing `gmf`
+function remains unchanged.
 
 `--interactive` requires a terminal. `--list` or redirected output prints a
 table. `--list --compact` prints columns. In the table M, D, U and C mean
@@ -111,8 +152,48 @@ In the terminal, `gmf-rs --github-preview .` previews all pending repos
 locally. Add `--json` for `gmf.publication.v1`. Each item in `entries` includes
 a blocking `reason` or `null`, target, branch, stored and local commit IDs,
 plus available commits and paths. `checked` is always `false` offline. A
-blocked entry results in exit code 1. The Rust CLI never sends changes.
-The offline browser demo continues to work without network access.
+blocked entry results in exit code 1. In the interactive terminal press **X** to mark repositories and **B** to
+review all marks. Type `fetch` and press Enter to check eligible targets online.
+Review the second list including skipped entries. Type `push` and press Enter
+to publish only the verified branches. Esc cancels before confirmation.
+
+### Remotes and private sync
+
+**N** reads local data. **U** lists remotes for the current repository.
+In the app, the arrow next to a remote opens its preview. **R** covers the
+whole folder, including hidden repositories. Select targets in the app or
+review the full list in the terminal. Fetch updates only existing direct
+tracking branches and leaves working files unchanged.
+
+**L** fast-forwards to the reviewed private sync branch. **P** sends outgoing
+commits to the configured private target. Both actions require the server or
+SSH alias in `sync_remote_hosts`. A remote name alone is insufficient.
+Review the commits and paths first.
+The terminal requires `fetch`, `pull` or `push` followed by Enter. The desktop
+app uses a system dialog. If the server tip changes, fetch with **U** and
+review again. Inspect actual Git state before retrying an uncertain operation.
+
+### Compare scans
+
+Save a full JSON file under **Compare scans** or run
+`gmf-rs --json . > scan.json`. Use **Compare with file** in a second folder or
+run `gmf-rs --against scan.json .`. Add `--json` for `gmf.compare.v1`.
+Exit 0 means no findings, 1 indicates findings and 2 an error. Use complete
+`gmf.local.v1` scans up to 32 MiB. The file contains private relative names
+and Git states.
+
+The comparison checks the branch, HEAD, known remote counters, displayed
+branch IDs and shared pending sync. Local edits, stashes, submodules and
+inspection failures remain findings. It does not compare remote addresses
+or working file contents. For full endpoint identity checks, schema 1 and
+SSH use the original entry point on macOS and Linux with Python and curses.
+The remote machine needs Python and Git.
+
+```sh
+gmf-rs --classic --json .
+gmf-rs --classic --diff example-host .
+gmf-rs --classic --compare here.json there.json --json
+```
 
 ### Scripts and checks
 
@@ -129,8 +210,11 @@ the existing [JSON schema](json-format.md) and shell function.
 **Limits.** Only open trusted working copies. Installed Git can run configured
 file filters. Scans and previews read local data. Comparisons run no external
 diff or textconv drivers. The scanner compares same-name local tracking refs with standard mappings. Missing local data says nothing about
-server availability. Full branch coverage, worktree and submodule analysis
-and machine comparison remain in Python. On Windows the scanner assigns Git
+server availability. Branch coverage uses direct local remote-tracking refs.
+Symbolic refs provide no evidence. Results can remain unknown for shallow
+clones. Details load up to six commits, 80 stashes, worktrees and registered
+submodules. Full topology checks and stash actions remain in `--classic`.
+On Windows the scanner assigns Git
 to a job immediately after startup. Children started before assignment may
 escape cancellation.
 
@@ -141,7 +225,10 @@ The Rust version never writes this file.
 
 **Checks.** `cargo test --locked` tests the scanner and CLI against temporary
 Git repositories. `cargo test --workspace --locked` and
-`cargo build --workspace --locked` include Tauri. In a desktop session,
+`cargo build --workspace --locked` include Tauri. On macOS and Linux,
+`cargo test --locked -p gmf-cli --test scan classic_reference_matches_local_changes -- --ignored`
+uses Python and curses to compare both JSON outputs for partially staged
+changes. In a desktop session,
 `cargo run --locked -p gitmaster-flash -- --smoke-test .` checks the embedded
 frontend in a hidden window with at least one readable repository. With a
 single modified test repo this also checks the file comparison. Write
@@ -184,60 +271,8 @@ messages, remote URLs and raw Git errors are omitted. At most 80 changed
 file paths are embedded per repository. Real diffs remain in the running app.
 
 **The preview cannot run Git actions.** Remote values reflect local knowledge.
-Unverified targets receive no push approval. This is a design preview.
-The following sections describe future development.
-
-## Interaction and design
-
-- **Navigation.** Show work views with counts, favorites and eventually custom
-  groups in the sidebar. Views may overlap. Filter by path or branch while
-  typing. Keep the existing CLI path filter contract. Indicate hidden items
-  requiring attention.
-- **Table.** Align repository, branch, local status, sync and GitHub columns.
-  Add sorting by urgency, last commit and pending commits. Prioritize
-  conflicts and operations over regular changes. Support reordering and
-  toggling columns. Track selection by repository identity across updates
-  and optionally jump to the next item requiring attention.
-- **Details.** Show files, stashes, branches, last commit, remotes, measurement
-  age, worktrees and submodules. Support unified and side-by-side diffs.
-  Inspect a diff inside commit preparation without losing selected files.
-  Switch between combined, staged and unstaged changes.
-- **Actions.** One shared catalog supplies names, keywords, effects,
-  prerequisites, reasons for unavailable actions, previews, shortcuts and
-  confirmations in English and German. Use it for menus, context menus,
-  hints, help and both command palettes. Explain consequences in one sentence
-  and distinguish inspection, local changes and publication.
-- **Typography.** Use Geist for UI text and Geist Mono for branches, commit
-  IDs, diffs and commands. Start with 16–20 px headings, 13–14 px rows and
-  12–13 px supporting text. Align digits. Convey status with text and symbols.
-  Check contrast, focus, zoom and assistive technology on every platform.
-- **Space.** Collapsible, resizable side panels. Remember window placement,
-  columns, density and views locally. Open the log and running jobs below
-  the list as needed. Accept dropped folders.
-
-## GitHub and safety
-
-Build on the `publish` view. Keep GitHub file content, commit history and
-private synchronization independent. Identical files may have different
-histories. Keep exclusions visible. A content comparison cannot confirm
-a published release.
-
-1. Refresh only requested GitHub targets. Explain the scope and affected
-   repositories first. Distinguish missing, ambiguous or unverified targets,
-   local changes and divergent branches.
-2. Show outgoing commits and files, target and branch per repository. Reveal
-   hidden selections and changes to the selection before approval.
-3. Process only the displayed, explicitly approved items. Fetch again and
-   check the reviewed state immediately before each push. Invalidate approval
-   on change. Never create branches, send tags or force history changes.
-4. Report successes, skipped items, failures and uncertain outcomes separately.
-   Do not automatically retry uncertain outcomes. A batch is not atomic.
-
-The [Git safety rules](security.md) also apply to single actions, pulls,
-stashes and commits. Preserve unrelated staging. Keep external diff and
-textconv drivers out of previews. Offer separate batch actions for local
-rereads and targeted fetch. Releases and tags may receive their own
-inspection view later.
+Unverified targets receive no push approval. The demo has no system actions. The native app uses the same fonts, colors
+and controls.
 
 ## Architecture and migration
 
@@ -284,44 +319,22 @@ same core if needed.
   full scans from 13.23–13.26 s to 7.98–8.72 s with identical branch coverage
   and remaining commit counts. These measurements predate the Rust port.
 
-### Terminal and documentation
+### Verification and distribution
 
-Space for actions, `/` for repos, `?` for keyboard help. Keep direct shortcuts
-and Enter to change directory. Add Home, End and page navigation. Reduce
-the footer to navigation and relevant actions. Shorten paths in the middle to
-preserve counts and progress. Choose compact layout by available space and
-repo count. Keep the log small and open it with Tab. Prevent focus in hidden
-panels. Keep errors visible. Calculate widths and status markers once per
-change. Rewrap large diffs only on content or width changes.
+- Test real entry points with special characters, partial staging, changed
+  branches and local bare repositories. The tests contact no public target.
+  Live GitHub verification requires an approved test project.
+- Check folder selection, keyboard navigation, zoom, focus, previews,
+  system dialogs and external apps on Windows x64 and ARM64, Linux x64 and
+  macOS on Apple Silicon.
+- Use `cargo build --release --workspace --locked` to build both programs.
+  Use `cargo tauri build` with the Tauri CLI to produce platform packages.
+  Before distribution verify signatures, installation, upgrades and removal.
+  Check notarization and Gatekeeper on macOS. Portable development builds
+  are not signed releases.
+- The Python version remains available for existing scripts, SSH and actions
+  not yet fully ported to Rust. The [interface guide](interface.md) covers
+  its keyboard controls.
 
-In both languages, simplify the introduction with short workflows, a symbol
-key and essential shortcuts. Move the full table to the interface guide.
-Explain arrow keys per layout, diff layers 1/2/3 and the differences between
-N, U and R together. Keep implementation details in the safety guide.
-
-### Sequence and acceptance criteria
-
-The shared scanner, compact view, file comparison, local commits and initial desktop GitHub
-workflow are implemented. Automated transfer tests use local destinations.
-Verification with a real GitHub test project and further terminal Git
-actions remain open. The following criteria cover the full migration.
-
-1. Preserve Python behavior, [JSON](json-format.md), exit codes, path identities
-   and safety cases as language-independent comparison tests.
-2. Test the first Rust scan through both CLI and desktop table on all three
-   platforms. Include a local test remote, unusual paths, diffs, selection
-   after a rescan and cancellation.
-3. Expand full analysis, progressive results, inspector, actions and computer
-   comparisons together. Show changes since startup. Render only visible
-   portions of large tables.
-4. Migrate writes after comparing against the reference. In a local test,
-   changing the target after preview must prevent the push. With unchanged
-   state, transfer only the approved branch.
-5. Migrate the interactive terminal. Preserve SSH without additional remote
-   installation, existing settings and shell functions.
-6. Verify packages, signatures, updates and interaction on macOS, Linux and
-   Windows. Initial targets are Apple Silicon, Linux x64 and Windows x64/ARM64.
-   Evaluate Intel Macs and Linux ARM64 as needed.
-
-Optional additions include a menu bar indicator, custom groups, high-contrast
-themes and release checks. The terminal version remains usable during development.
+Optional additions include custom groups, menu bar integration, extra
+contrast palettes and checks for releases or tags.

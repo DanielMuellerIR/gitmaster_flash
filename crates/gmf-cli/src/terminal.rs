@@ -1,4 +1,4 @@
-//! Interaktiver Lesemodus. Die Leertaste öffnet eine durchsuchbare Liste mit Erklärungen.
+//! Interaktive Übersicht. Die Leertaste öffnet eine durchsuchbare Liste mit Erklärungen.
 use super::compact::{self, ACCENT, Grid, HEADING};
 use super::{Args, Config, View, comparison, matches_view, state};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
@@ -12,6 +12,11 @@ use std::io;
 #[derive(Clone, Copy)]
 enum Action {
     Compare,
+    Commit,
+    Log,
+    Send,
+    Mark,
+    Transfer(&'static str),
     Filter(View),
     Layout,
     Help,
@@ -22,124 +27,233 @@ enum Action {
     Quit,
 }
 
-fn actions(de: bool) -> Vec<(Action, &'static str, &'static str)> {
+#[derive(serde::Deserialize)]
+struct SharedAction<'a> {
+    key: &'a str,
+    terms: &'a str,
+    de: [&'a str; 2],
+    en: [&'a str; 2],
+}
+
+struct Command {
+    action: Action,
+    label: &'static str,
+    hint: &'static str,
+    key: &'static str,
+    terms: &'static str,
+}
+
+impl Command {
+    fn matches(&self, query: &str) -> bool {
+        if query.is_empty() {
+            return true;
+        }
+        let text =
+            format!("{} {} {} {}", self.label, self.hint, self.key, self.terms).to_lowercase();
+        query
+            .split_whitespace()
+            .all(|word| text.contains(&word.to_lowercase()))
+    }
+
+    fn caption(&self) -> String {
+        if self.key.is_empty() {
+            self.label.to_owned()
+        } else {
+            format!("{} · {}", self.label, self.key)
+        }
+    }
+}
+
+fn actions(de: bool) -> Vec<Command> {
     use Action::*;
     use View::*;
-    if de {
-        vec![
-            (
-                Action::Layout,
-                "Kompaktansicht umschalten · M",
+    // Der Offline-Entwurf muss auch über file:// ohne Server starten.
+    // Nur die JSON-Daten der eingebetteten Konstante lesen, keinen JS-Code ausführen.
+    let json = include_str!("../../../desktop/actions.js")
+        .split_once("const sharedActions = ")
+        .expect("actions.js")
+        .1
+        .trim()
+        .strip_suffix(';')
+        .expect("actions.js");
+    let shared: std::collections::BTreeMap<&str, SharedAction<'static>> =
+        serde_json::from_str(json).expect("actions.js");
+    let common = |action, id: &str| {
+        let item = &shared[id];
+        let [label, hint] = if de { item.de } else { item.en };
+        Command {
+            action,
+            label,
+            hint,
+            key: item.key,
+            terms: item.terms,
+        }
+    };
+    let local = |action,
+                 key,
+                 terms,
+                 [de_name, de_hint]: [&'static str; 2],
+                 [en_name, en_hint]: [&'static str; 2]| {
+        let (label, hint) = if de {
+            (de_name, de_hint)
+        } else {
+            (en_name, en_hint)
+        };
+        Command {
+            action,
+            key,
+            terms,
+            label,
+            hint,
+        }
+    };
+    vec![
+        local(
+            Action::Layout,
+            "M",
+            "compact kompakt spalten dichte",
+            [
+                "Kompaktansicht umschalten",
                 "Zwischen Spalten und Tabelle wechseln",
-            ),
-            (
-                Help,
-                "Hilfe und Symbole · ?",
-                "Statusmarken und Tastenkürzel nachschlagen",
-            ),
-            (
-                Preview,
-                "GitHub-Vorschau · V",
-                "Ausgehende Commits und Dateien lokal prüfen",
-            ),
-            (Search, "Suchen", "Nach Repository oder Branch filtern"),
-            (
-                Compare,
-                "Dateivergleich · A",
-                "Diff der vorgemerkten und übrigen Änderungen lesen",
-            ),
-            (
-                Filter(Publish),
-                "GitHub · Ausstehend",
-                "Offene Veröffentlichungen prüfen, kein Push",
-            ),
-            (
-                Filter(Changes),
-                "Änderungen",
-                "Geänderte Dateien, Vorgänge und Stashes",
-            ),
-            (
-                Filter(Stash),
-                "Stashes",
-                "Repos mit zwischengespeicherten Änderungen",
-            ),
-            (
-                Filter(Access),
-                "Prüfprobleme",
-                "Fehlende oder unsichere Messungen",
-            ),
-            (Filter(Github), "Mit GitHub", "Repos mit einem GitHub-Ziel"),
-            (
-                Filter(All),
-                "Alle Repositories",
-                "Suche und Filter zurücksetzen",
-            ),
-            (Details, "Details", "Dateien, Branches und Remotes anzeigen"),
-            (
-                Refresh,
-                "Neu einlesen",
-                "Ordner lokal prüfen, kein Fetch oder Push",
-            ),
-            (Quit, "Beenden", "Zur Shell zurückkehren"),
-        ]
-    } else {
-        vec![
-            (
-                Action::Layout,
-                "Toggle compact view · M",
+            ],
+            [
+                "Toggle compact view",
                 "Switch between columns and the table",
-            ),
-            (
-                Help,
-                "Help and symbols · ?",
-                "Look up status symbols and shortcuts",
-            ),
-            (
-                Preview,
-                "GitHub preview · V",
-                "Inspect outgoing commits and files locally",
-            ),
-            (Search, "Search", "Filter by repository or branch"),
-            (
-                Compare,
-                "Compare files · A",
+            ],
+        ),
+        local(
+            Help,
+            "?",
+            "hilfe shortcuts",
+            [
+                "Hilfe und Symbole",
+                "Statusmarken und Tastenkürzel nachschlagen",
+            ],
+            ["Help and symbols", "Look up status symbols and shortcuts"],
+        ),
+        local(
+            Search,
+            "/",
+            "find suchen",
+            ["Suchen", "Nach Repository oder Branch filtern"],
+            ["Search", "Filter by repository or branch"],
+        ),
+        local(
+            Compare,
+            "A",
+            "changes diff dateien",
+            [
+                "Dateivergleich",
+                "Diff der vorgemerkten und übrigen Änderungen lesen",
+            ],
+            [
+                "Compare files",
                 "Read the diff of staged and unstaged changes",
-            ),
-            (
-                Filter(Publish),
-                "GitHub · Pending",
-                "Review pending publications without pushing",
-            ),
-            (
-                Filter(Changes),
-                "Changes",
-                "Changed files, operations and stashes",
-            ),
-            (
-                Filter(Stash),
-                "Stashes",
-                "Repositories with shelved changes",
-            ),
-            (
-                Filter(Access),
-                "Inspection issues",
-                "Missing or unreliable measurements",
-            ),
-            (
-                Filter(Github),
-                "On GitHub",
-                "Repositories with a GitHub remote",
-            ),
-            (Filter(All), "All repositories", "Reset filters and search"),
-            (Details, "Details", "Show files, branches and remotes"),
-            (
-                Refresh,
-                "Refresh",
-                "Scan the folder locally without fetching or pushing",
-            ),
-            (Quit, "Quit", "Return to the shell"),
-        ]
-    }
+            ],
+        ),
+        common(Commit, "edit"),
+        common(Filter(Publish), "publish"),
+        local(
+            Preview,
+            "V",
+            "github check",
+            [
+                "GitHub-Vorschau",
+                "Ausgehende Commits und Dateien lokal prüfen",
+            ],
+            [
+                "GitHub preview",
+                "Inspect outgoing commits and files locally",
+            ],
+        ),
+        local(
+            Mark,
+            "X",
+            "github auswahl select",
+            [
+                "GitHub-Auswahl ändern",
+                "Aktuelles Repo markieren oder Markierung aufheben",
+            ],
+            [
+                "Change GitHub selection",
+                "Select or deselect the current repository",
+            ],
+        ),
+        local(
+            Send,
+            "B",
+            "hochladen push senden upload",
+            [
+                "GitHub-Auswahl prüfen",
+                "Mit X markieren, Abruf und Push getrennt bestätigen",
+            ],
+            [
+                "Review GitHub selection",
+                "Mark with X, confirm fetch and push separately",
+            ],
+        ),
+        common(Refresh, "refresh"),
+        common(Transfer("fetch"), "fetch"),
+        common(Transfer("all"), "refresh-all"),
+        common(Transfer("pull"), "pull"),
+        common(Transfer("push"), "push"),
+        local(
+            Filter(Changes),
+            "",
+            "",
+            ["Änderungen", "Geänderte Dateien, Vorgänge und Stashes"],
+            ["Changes", "Changed files, operations and stashes"],
+        ),
+        local(
+            Filter(Stash),
+            "",
+            "",
+            ["Stashes", "Repos mit zwischengespeicherten Änderungen"],
+            ["Stashes", "Repositories with shelved changes"],
+        ),
+        local(
+            Filter(Access),
+            "",
+            "",
+            ["Prüfprobleme", "Fehlende oder unsichere Messungen"],
+            ["Inspection issues", "Missing or unreliable measurements"],
+        ),
+        local(
+            Filter(Github),
+            "",
+            "",
+            ["Mit GitHub", "Repos mit einem GitHub-Ziel"],
+            ["On GitHub", "Repositories with a GitHub remote"],
+        ),
+        local(
+            Filter(All),
+            "Esc",
+            "",
+            ["Alle Repositories", "Suche und Filter zurücksetzen"],
+            ["All repositories", "Reset filters and search"],
+        ),
+        local(
+            Details,
+            "I",
+            "",
+            ["Details", "Dateien, Branches und Remotes anzeigen"],
+            ["Details", "Show files, branches and remotes"],
+        ),
+        local(
+            Log,
+            "Tab",
+            "history verlauf",
+            ["Protokoll", "Letzte Schritte dieser Sitzung"],
+            ["Activity", "Recent actions in this session"],
+        ),
+        local(
+            Quit,
+            "Q",
+            "exit",
+            ["Beenden", "Zur Shell zurückkehren"],
+            ["Quit", "Return to the shell"],
+        ),
+    ]
 }
 
 #[derive(PartialEq)]
@@ -169,6 +283,9 @@ fn interact(
     let tr = |a, b| if de { a } else { b };
     data.repos.sort_by_key(compact::priority);
     let catalog = actions(de);
+    let mut marked = std::collections::BTreeSet::new();
+    let mut log = vec![format!("{} · {} ms", data.root, data.elapsed_ms)];
+    let mut details = None;
     let mut mode = Mode::Browse;
     let mut selected = 0usize;
     let mut table_state = TableState::default();
@@ -199,27 +316,31 @@ fn interact(
         let current = indices.get(selected);
         let mut commands: Vec<_> = catalog
             .iter()
-            .filter(|(cmd, name, hint)| {
+            .filter(|entry| {
+                let cmd = entry.action;
                 (!matches!(cmd, Action::Details) || current.is_some())
-                    && (!matches!(cmd, Action::Preview) || current.is_some_and(|r| r.publish))
-                    && (!matches!(cmd, Action::Compare)
+                    && (!matches!(cmd, Action::Preview | Action::Mark)
+                        || current.is_some_and(|r| r.publish))
+                    && (!matches!(cmd, Action::Send) || !marked.is_empty())
+                    && (!matches!(cmd, Action::Compare | Action::Commit)
                         || current.is_some_and(|r| !r.files.is_empty()))
-                    && action_query.split_whitespace().all(|word| {
-                        format!("{name} {hint}")
-                            .to_lowercase()
-                            .contains(&word.to_lowercase())
-                    })
+                    && (mode != Mode::Palette || entry.matches(&action_query))
             })
             .collect();
-        // Ein Treffer im Aktionsnamen hat Vorrang vor einem Hinweis im Erklärungstext.
-        commands.sort_by_key(|(_, name, _)| {
-            !name.to_lowercase().contains(&action_query.to_lowercase())
-        });
+        if mode == Mode::Palette && !action_query.is_empty() {
+            let query = action_query.to_lowercase();
+            commands.sort_by_key(|cmd| {
+                (
+                    !cmd.key.eq_ignore_ascii_case(&query),
+                    !cmd.label.to_lowercase().contains(&query),
+                )
+            });
+        }
         cursor = cursor.min(commands.len().saturating_sub(1));
         let title = catalog
             .iter()
-            .find_map(|(cmd, name, _)| match cmd {
-                Action::Filter(v) if *v == args.view => Some(*name),
+            .find_map(|cmd| match cmd.action {
+                Action::Filter(v) if v == args.view => Some(cmd.label),
                 _ => None,
             })
             .unwrap_or_default();
@@ -330,6 +451,23 @@ fn interact(
                 for (name, oid, date, _) in &r.branches {
                     lines.push(Line::from(format!(" {oid}   {date}   {name}")));
                 }
+                if let Some(extra) = &details {
+                    let d: &gmf_core::details::Details = extra;
+                    for (title, rows) in [
+                        ("Stashes", &d.stashes),
+                        ("Commits", &d.commits),
+                        ("Worktrees", &d.worktrees),
+                        (tr("Submodule", "Submodules"), &d.modules),
+                    ] {
+                        if rows.is_empty() {
+                            continue;
+                        }
+                        lines.push(Line::from(format!(" {title}")).fg(HEADING).bold());
+                        for (a, b) in rows {
+                            lines.push(Line::from(format!(" {a}   {b}")));
+                        }
+                    }
+                }
                 offset = offset
                     .min((lines.len().saturating_sub(content.height as usize)).min(65535) as u16);
                 let width = lines.iter().map(Line::width).max().unwrap_or_default();
@@ -416,14 +554,38 @@ fn interact(
                     if args.view == View::Publish {
                         shortcut("V", tr("Vorschau", "Preview"));
                     }
+                    if current.is_some_and(|r| !r.files.is_empty()) {
+                        shortcut("C", "Commit");
+                    }
                     shortcut(tr("Leertaste", "Space"), tr("Aktionen", "Actions"));
                     if args.view == View::Publish {
+                        shortcut("X", tr("Markieren", "Mark"));
+                        shortcut("B", tr("Prüfen", "Review"));
                         shortcut("Esc", tr("Alle", "All"));
                     } else {
                         shortcut("/", tr("Suchen", "Search"));
-                        shortcut("↵", "Details");
+                        if args.cd_file.is_some() {
+                            shortcut("↵", "cd");
+                            shortcut("I", "Details");
+                        } else {
+                            shortcut("↵", "Details");
+                        }
                         shortcut("?", tr("Hilfe", "Help"));
                         shortcut("Q", tr("Ende", "Quit"));
+                    }
+                    if !marked.is_empty() {
+                        let sign = if current.is_some_and(|r| marked.contains(&r.name)) {
+                            "[x]"
+                        } else {
+                            "[ ]"
+                        };
+                        spans.insert(
+                            0,
+                            Span::styled(
+                                format!(" {sign} {}  ", marked.len()),
+                                Style::new().fg(ACCENT).bold(),
+                            ),
+                        );
                     }
                     spans.push(Span::raw(search.as_str()));
                     Line::from(spans)
@@ -441,8 +603,11 @@ fn interact(
                 let h = area.height.min(23);
                 let pane = Rect::new(area.x + (area.width - w) / 2, area.y, w, h);
                 frame.render_widget(Clear, pane);
-                let items = commands.iter().map(|(_, label, hint)| {
-                    ListItem::new(vec![Line::from(*label).bold(), Line::from(*hint)])
+                let items = commands.iter().map(|cmd| {
+                    ListItem::new(vec![
+                        Line::from(cmd.caption()).fg(HEADING).bold(),
+                        Line::from(cmd.hint),
+                    ])
                 });
                 let block = Block::bordered()
                     .border_style(Style::new().fg(HEADING))
@@ -486,7 +651,7 @@ fn interact(
                 Esc => mode = Mode::Browse,
                 Up => cursor = cursor.saturating_sub(1),
                 Down => cursor += 1,
-                Enter => action = commands.get(cursor).map(|v| v.0),
+                Enter => action = commands.get(cursor).map(|v| v.action),
                 Char(c) => {
                     action_query.push(c);
                     cursor = 0;
@@ -547,21 +712,13 @@ fn interact(
                 _ => {}
             },
             Mode::Browse => match key.code {
-                Char('a' | 'A') if current.is_some_and(|r| !r.files.is_empty()) => {
-                    action = Some(Action::Compare)
-                }
-                Char('?') => action = Some(Action::Help),
-                Char('v' | 'V') if current.is_some_and(|r| r.publish) => {
-                    action = Some(Action::Preview)
-                }
+                Tab => action = Some(Action::Log),
                 Char(' ') => {
                     mode = Mode::Palette;
                     action_query.clear();
                     cursor = 0;
                 }
-                Char('m' | 'M') => action = Some(Action::Layout),
-                Char('n' | 'N') => action = Some(Action::Refresh),
-                Char('g' | 'G') => action = Some(Action::Filter(View::Publish)),
+                Char('q' | 'Q') => break,
                 Home => selected = 0,
                 End => selected = indices.len().saturating_sub(1),
                 Left if compact && selected >= grid.rows => selected -= grid.rows,
@@ -570,18 +727,90 @@ fn interact(
                     selected = selected.saturating_sub(if compact { grid.page } else { table_page })
                 }
                 PageDown => selected += if compact { grid.page } else { table_page },
-                Char('/') => action = Some(Action::Search),
-                Char('q' | 'Q') => break,
+                Char(c) => {
+                    let key = c.to_string();
+                    action = commands
+                        .iter()
+                        .find(|cmd| cmd.key.eq_ignore_ascii_case(&key))
+                        .map(|cmd| cmd.action);
+                }
                 Esc => action = Some(Action::Filter(View::All)),
                 Up => selected = selected.saturating_sub(1),
                 Down => selected += 1,
+                Enter if args.cd_file.is_some() && current.is_some() => {
+                    use std::io::Write;
+                    let file = args.cd_file.as_ref().unwrap();
+                    let meta = file.symlink_metadata()?;
+                    if !meta.is_file() || meta.len() != 0 {
+                        return Err(io::Error::other("cd-file"));
+                    }
+                    let mut handle = std::fs::OpenOptions::new().write(true).open(file)?;
+                    handle
+                        .write_all(current.unwrap().directory().as_os_str().as_encoded_bytes())?;
+                    break;
+                }
                 Enter if current.is_some() => action = Some(Action::Details),
                 _ => {}
             },
         }
-        let Some(command) = action else { continue };
+        let Some(mut command) = action else { continue };
+        let idx = current.and_then(|row| data.repos.iter().position(|r| std::ptr::eq(r, *row)));
+        if let Action::Transfer(kind) = command {
+            let results = super::publication::sync(term, &data, idx, kind, de)?;
+            if results.is_empty() {
+                mode = Mode::Browse;
+                continue;
+            }
+            log.extend(results);
+            command = Action::Refresh;
+        } else if matches!(command, Action::Commit) {
+            if let Some(changes) = idx.and_then(|i| data.changes(i).ok()) {
+                let result = super::diff::edit(term, changes, de)?;
+                log.push(result.clone());
+                super::confirm::report(
+                    term,
+                    tr("Lokale Änderungen", "Local changes"),
+                    &[result],
+                    de,
+                )?;
+                command = Action::Refresh;
+            } else {
+                notice = tr("! Dateien nicht verfügbar", "! Files unavailable");
+                mode = Mode::Browse;
+                continue;
+            }
+        } else if matches!(command, Action::Send) {
+            let ids = data
+                .repos
+                .iter()
+                .enumerate()
+                .filter_map(|(i, r)| marked.contains(&r.name).then_some(i))
+                .collect::<Vec<_>>();
+            let results = super::publication::interact(term, &data, &ids, de)?;
+            if results.is_empty() {
+                mode = Mode::Browse;
+                continue;
+            }
+            log.extend(results);
+            command = Action::Refresh;
+        }
         mode = Mode::Browse;
         match command {
+            Action::Commit | Action::Send | Action::Transfer(_) => unreachable!(),
+            Action::Mark => {
+                if let Some(row) = current
+                    && !marked.remove(&row.name)
+                {
+                    marked.insert(row.name.clone());
+                }
+            }
+            Action::Log => {
+                info = vec![tr(" Protokoll", " Activity").into()];
+                info.extend(log.iter().rev().take(80).cloned());
+                offset = 0;
+                horizontal = 0;
+                mode = Mode::Info;
+            }
             Action::Compare => {
                 viewer = current
                     .and_then(|row| data.repos.iter().position(|r| std::ptr::eq(r, *row)))
@@ -609,6 +838,9 @@ fn interact(
                         " Home / Ende     Erstes und letztes Repo     Bild ↑↓  Blättern",
                         " ↵     Details         /   Repo oder Branch suchen",
                         " A     Dateivergleich  1/2/3 Ebenen    H/L  Seitlich scrollen",
+                        " C     Vormerken / Commit    X Markieren    B Auswahl prüfen",
+                        " Tab   Protokoll     U Remote abrufen   R Ordner abrufen",
+                        " L     Fast-Forward  P Sync-Push",
                         " G     GitHub ausstehend     V   Lokale Vorschau",
                         " N     Neu einlesen    Esc Zurück     Q  Beenden",
                         "",
@@ -628,6 +860,9 @@ fn interact(
                         " Home / End    First and last repo    Page ↑↓  Change page",
                         " ↵     Details         /   Search repository or branch",
                         " A     File diff       1/2/3 Layers    H/L  Scroll sideways",
+                        " C     Stage / commit    X Mark repo    B Review marks",
+                        " Tab   Activity     U Fetch remote   R Fetch folder",
+                        " L     Pull fast-forward    P Sync push",
                         " G     Pending on GitHub     V   Local preview",
                         " N     Refresh         Esc Back    Q Quit",
                         "",
@@ -672,6 +907,7 @@ fn interact(
                 selected = 0;
             }
             Action::Details => {
+                details = idx.and_then(|i| data.details(i).ok());
                 mode = Mode::Details;
                 offset = 0;
                 horizontal = 0;
@@ -687,6 +923,8 @@ fn interact(
                 })?;
                 match Config::load().and_then(|cfg| gmf_core::scan(&args.root, &cfg, |_| {})) {
                     Ok(next) => {
+                        log.push(format!("{} · {} ms", next.root, next.elapsed_ms));
+                        marked.clear();
                         data = next;
                         data.repos.sort_by_key(compact::priority);
                         selected = data
@@ -704,4 +942,31 @@ fn interact(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn palette_finds_intent_in_both_languages() {
+        for de in [true, false] {
+            let entries = actions(de);
+            let mut keys = std::collections::BTreeSet::new();
+            for entry in &entries {
+                assert!(entry.key.is_empty() || keys.insert(entry.key));
+            }
+            for (term, key) in [
+                ("GitHub hochladen", "G"),
+                ("sync upload", "P"),
+                ("speichern", "C"),
+                ("download tracking", "U"),
+                ("alle holen", "R"),
+            ] {
+                assert!(
+                    entries.iter().any(|e| e.key == key && e.matches(term)),
+                    "{term}"
+                );
+            }
+        }
+    }
 }

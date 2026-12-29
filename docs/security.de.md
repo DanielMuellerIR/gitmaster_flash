@@ -7,8 +7,10 @@ Fetch, Pull und Push verwenden geprüfte Ziele und eindeutige Refs. Die Schutzre
 ## Rust-Version
 
 [Desktop-App und Rust-CLI](desktop.de.md) lesen beim Start und in der
-Vorschau ausschließlich lokale Git-Daten. Nur die Desktop-App bietet die
-getrennten Schritte zum Abruf bei GitHub und zur Veröffentlichung an.
+Vorschau ausschließlich lokale Git-Daten. Beide bieten getrennte Schritte
+zum Abruf bei GitHub und zur Veröffentlichung. Die Listen- und JSON-Ausgabe
+des Rust-Kerns sendet nichts. Der explizite Einstieg `--classic` verwendet die
+bisherigen Python-Regeln einschließlich seiner Fetch-Optionen.
 Ab „Fetch und Scan-Zustand“ beschreibt dieser Leitfaden die Python-Version.
 
 - Die aktuelle Arbeitskopie braucht einen sauberen, benannten Branch und
@@ -43,7 +45,40 @@ Ab „Fetch und Scan-Zustand“ beschreibt dieser Leitfaden die Python-Version.
   Dann genügt ein Abruf. Bei unklarem Ausgang vor einem neuen Versuch den
   Serverstand klären. Die App wiederholt den Push nicht automatisch.
 
+### Abruf und privater Sync
+
+Die Vorschau bezieht sich auf den aktuellen lokalen Branch und einen
+gleichnamigen, schon vorhandenen direkten Tracking-Ref. Nur eindeutige
+Standardzuordnungen mit identischen Fetch- und Push-Adressen kommen infrage.
+Private Ziele unterstützen einfache SSH- und HTTPS-Adressen ohne eingebettete
+Zugangsdaten. Andere Ports, URL-Umschreibungen und Sonderkonfigurationen
+können die Aktion sperren. Für Pull und privaten Push muss der Host in
+`sync_remote_hosts` stehen. GitHub und seine Subdomains sind ausgeschlossen.
+Bei einem SSH-Alias muss dieser auf den beabsichtigten Server zeigen.
+
+- Ein bestätigter Abruf darf Objekte in der lokalen Objektdatenbank ablegen.
+  Ein isoliertes Bare-Repo holt nur den gezeigten Branch. Der bestehende
+  Tracking-Ref darf nur auf einen Nachfolger wechseln. Die App verwendet
+  seine erwartete alte ID und folgt keinen symbolischen Verweisen.
+- Pull und privater Push setzen eine saubere Arbeitskopie voraus. Unmittelbar
+  vor der Übernahme werden Ziel, Branch, HEAD und der erwartete Serverstand
+  erneut geprüft. Pull übernimmt genau den geprüften Commit als Fast-Forward,
+  ohne Autostash und ohne ignorierte Dateien zu überschreiben. Der Push
+  schützt die Ziel-ID mit einer Lease. Öffentliche GitHub-Ziele bleiben im
+  getrennten Veröffentlichungsablauf.
+- Ein abgebrochener Stapel lässt bereits abgeschlossene Abrufe bestehen.
+  Die Prüfung des nächsten Repos ist unabhängig. Keine Aktion wird nach
+  einem unklaren Ausgang automatisch wiederholt.
+
 ### Lokale Änderungen in der Desktop-App
+
+Die Regeln zur Vormerkung und zum Commit gelten auch im Rust-Terminal.
+Die Schnellansicht liest die Arbeitsdatei, auch wenn gerade eine
+vorgemerkte Fassung angezeigt wird. Nur vorhandene reguläre Dateien im
+Repo dürfen an den Dateimanager oder ein gewähltes Programm gehen. Im
+Systemdialog nur vertrauenswürdige Editoren wählen. Der WebView übergibt
+Dateinummern und feste Aktionsnamen. Editorpfade liegen in den lokalen
+App-Einstellungen. Der Viewer interpretiert HTML und SVG nur als Text.
 
 Der [Dateivergleich](desktop.de.md#dateien-vergleichen-und-lokal-committen)
 zeigt die Unterschiede zwischen letztem Commit, Index und Arbeitsdatei.

@@ -5,7 +5,11 @@
 Dieser Leitfaden beschreibt die Python-Version. Die [Rust-CLI](desktop.de.md)
 kennzeichnet ihre lokalen Ausgaben durch `format`. `gmf-rs --json` liefert
 `gmf.local.v1`, `gmf-rs --github-preview --json` liefert `gmf.publication.v1`.
-Diese Daten eignen sich nicht als Eingabe für den Python-Rechnervergleich.
+`gmf-rs --against stand.json --json` vergleicht eine vollständige, ungefilterte
+`gmf.local.v1`-Datei mit der aktuellen Messung. Das Ergebnis
+`gmf.compare.v1` nennt die betroffenen Repos und Gründe. Exit-Code 1
+kennzeichnet Befunde, 2 einen Fehler. Für den Python-Rechnervergleich
+verwende `gmf-rs --classic --json` oder die Python-Version.
 
 `schema_version` bezeichnet den JSON-Vertrag, `version` die messende
 Programmversion. Zusätzliche optionale Felder ändern Schema 1 nicht;

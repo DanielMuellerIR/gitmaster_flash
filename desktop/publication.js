@@ -166,3 +166,92 @@ async function sendTargets() {
     publicationBusy=false;
   }
 }
+
+// Jeder lokale Plan bleibt im nativen Prozess. Die Auswahl für einen Abruf
+// umfasst nur die explizit angekreuzten, tatsächlich prüfbaren Branches.
+function transferText(status) {
+  const values={
+    private: TR('Für den privaten Sync den Server in sync_remote_hosts eintragen.','Add the server to sync_remote_hosts for private sync.'),
+    collision: TR('Eine lokale Datei blockiert den Fast-Forward. Auch ignorierte Dateien prüfen.','A local file blocks this fast-forward. Check ignored files too.'),
+    fetched: TR('Tracking-Branch aktualisiert','Tracking branch updated'),
+    pulled: TR('Fast-Forward übernommen','Fast-forward complete'),
+    current: TR('Bereits aktuell','Already up to date'),
+    target: TR('Ziel oder Historie für diese Aktion ungeeignet.','Target or history unsuitable for this action.'),
+    missing: TR('Kein lokaler Tracking-Branch. Zuerst mit Git einrichten.','No local tracking branch. Set it up in Git first.'),
+    uncertain: TR('Ausgang unklar. Vor einem weiteren Versuch Git-Stand prüfen.','Outcome uncertain. Inspect Git state before retrying.'),
+    sent: TR('Zum Sync-Ziel gesendet','Sent to sync target'),
+    sentStale: TR('Gesendet. Tracking-Branch neu abrufen.','Sent. Fetch the tracking branch again.'),
+    skipped:TR('Übersprungen','Skipped'),
+    fetch:TR('Abruf fehlgeschlagen. Kein neuer Stand belegt.','Fetch failed. No new state verified.')
+  };
+  return values[status]||publicationReason(status);
+}
+
+async function transferDialog(mode,remote) {
+  if (!native||scanning||source.phase!=='complete') return;
+  const action=mode==='refresh-all'?'fetch':mode;
+  const all=mode==='refresh-all';
+  const pairs=source.repos.flatMap((r,i)=>!all&&i!==active?[]:r.remotes.flatMap((m,j)=>
+    (remote!==undefined?j===+remote:action==='fetch'||(m.sync&&!m.public))?[[i,j]]:[]));
+  const title=action==='fetch'?TR('Remote-Stände abrufen','Fetch remote branches'):
+    action==='pull'?TR('Fast-Forward übernehmen','Pull fast-forward'):TR('Zum Sync-Remote pushen','Push to sync remote');
+  if (!pairs.length){
+    dialog('transfer',title,`<p>${TR('Kein geeignetes Ziel im aktuellen Stand.','No matching target in this scan.')}</p>`);
+    return;
+  }
+  publicationWait(title,TR('Prüfe die Ziele lokal…','Reviewing targets locally…'));
+  try{
+    const [id,steps]=await native.invoke('plan_transfers',{time:source.time,pairs,action});
+    const names=steps.map(s=>source.repos[s.repo].name+' · '+source.repos[s.repo].remotes[s.remote].name);
+    const articles=steps.map(({plan,reason},i)=>`<article class="publication-item">
+      <label><input type="checkbox" data-plan="${i}" ${reason?'disabled':!all&&steps.length===1?'checked':''}><strong>${escape(names[i])}</strong></label>
+      ${reason?`<p class="orange">${transferText(reason)}</p>`:`<p>${escape(plan.project)} · ${escape(plan.branch)}</p>
+      <code>${escape(plan.base.slice(0,12))}${action!=='fetch'?` ${action==='pull'?'←':'→'} ${escape(plan.head.slice(0,12))}`:''}</code>
+      ${plan.commits.length?`<details><summary>${plan.commits.length} Commits · ${plan.files.length} ${TR('Dateien','Files')}</summary>
+      <ul>${[...plan.commits,...plan.files].map(t=>`<li>${escape(t)}</li>`).join('')}</ul></details>`:''}`}
+      </article>`).join('');
+    const why=all?TR('Alle Repos im Ordner, auch außerhalb des Filters. Wähle die Branches, die du abrufen möchtest.','All repositories, including hidden ones. Choose which branches to fetch.'):
+      action==='fetch'?TR('Nur den aktuellen Branch abrufen. Arbeitsdateien bleiben erhalten.','Fetch the current branch only. Working files stay unchanged.'):
+      TR('Vor der Übernahme wird der Serverstand erneut geprüft. Bei Abweichung zuerst abrufen.','The server tip will be checked again. Fetch first if it changed.');
+    dialog('transfer',title,`<p>${why}</p><section class="publication-list">${articles}</section>
+      <div class="dialogfoot">${steps.length>1?`<button id="all-targets">${TR('Alle geeigneten','All eligible')}</button>`:''}
+      ${button('dismiss','x',TR('Abbrechen','Cancel'))}<button id="run-sync" class="primary"></button></div>`);
+    const run=$('#run-sync');
+    const chosen=()=>[...modal.querySelectorAll('input[data-plan]:checked')].map(n=>+n.dataset.plan);
+    const update=()=>{run.disabled=!chosen().length;run.textContent=TR('Bestätigen…','Confirm…')+' ('+chosen().length+')';};
+    for (const b of modal.querySelectorAll('input[data-plan]')) b.addEventListener('change',update);
+    $('#all-targets')?.addEventListener('click',()=>{
+      const inputs=[...modal.querySelectorAll('input[data-plan]:enabled')];
+      const check=inputs.some(b=>!b.checked);
+      for (const b of inputs) b.checked=check;
+      update();
+    });
+    update();
+    run.addEventListener('click',async()=>{
+      const indices=chosen();
+      publicationWait(title,TR('Warte auf Bestätigung…','Waiting for confirmation…'));
+      const progress=new native.Channel();
+      progress.onmessage=([n,total])=>{
+        if (!publicationBusy || !modal.querySelector('[role="status"]')) return;
+        modal.querySelector('[role="status"]').textContent=title+' · '+n+' / '+total;
+        if (total>1 && !$('#cancel-sync')) {
+          const b=document.createElement('button');b.id='cancel-sync';
+          b.textContent=TR('Weitere Abrufe überspringen','Skip remaining fetches');
+          b.onclick=()=>{b.disabled=true;native.invoke('cancel_scan');};modal.appendChild(b);
+        }
+      };
+      try {
+        const outcomes=await native.invoke('run_transfers',{id,indices,de:lang==='de',progress});
+        if (!outcomes) {modal.close();return;}
+        const lines=outcomes.map(([i,status])=>names[i]+' · '+transferText(status));
+        for (const line of lines) activity(line);
+        dialog('transfer',title,lines.map(t=>`<p>${escape(t)}</p>`).join(''));
+        await readFolder(false);
+      } catch {
+        dialog('transfer',title,`<p>${transferText('uncertain')}</p>`);
+        await readFolder(false);
+      } finally {publicationBusy=false;}
+    });
+  }catch(error){dialog('transfer',title,`<p>${transferText(error)}</p>`);}
+  finally{publicationBusy=false;}
+}

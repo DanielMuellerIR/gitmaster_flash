@@ -12,6 +12,7 @@ pub(crate) struct Transport<'a> {
     pub protocol: &'a str,
     pub helper: &'a str,
     pub hooks: &'a Path,
+    pub objects: Option<&'a Path>,
 }
 pub(crate) enum WriteTarget<'a> {
     Transport(&'a Transport<'a>),
@@ -155,6 +156,15 @@ impl Git<'_> {
                     "-c",
                     "gc.auto=0",
                 ]);
+            if let Some(path) = t.objects {
+                #[cfg(windows)]
+                let path = path
+                    .to_str()
+                    .ok_or("path")?
+                    .trim_start_matches(r"\\?\")
+                    .replace('\\', "/");
+                cmd.env("GIT_OBJECT_DIRECTORY", path);
+            }
             if !t.helper.is_empty() {
                 cmd.arg("-c").arg(format!("credential.helper={}", t.helper));
             }

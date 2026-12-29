@@ -298,3 +298,110 @@ fn diff_is_literal_and_separates_index_from_worktree() {
     let new_file = files.iter().position(|(code, _)| *code == 'U').unwrap();
     assert!(data.file_diff(0, new_file).is_err());
 }
+
+#[test]
+fn compare_native_snapshots_and_reject_filtered_or_ambiguous_names() {
+    let f = Fixture::new();
+    f.commit();
+    let file = f.home.path().join("scan.json");
+    let full = f.run(&f.root, &["--json"], 0).stdout;
+    fs::write(&file, &full).unwrap();
+    let check = |code| {
+        f.run(
+            &f.root,
+            &["--against", file.to_str().unwrap(), "--json"],
+            code,
+        )
+    };
+    let same: Value = serde_json::from_slice(&check(0).stdout).unwrap();
+    assert_eq!(same["findings"], serde_json::json!([]));
+    fs::write(f.repo.join("new"), "untracked").unwrap();
+    let changed: Value = serde_json::from_slice(&check(1).stdout).unwrap();
+    assert_eq!(changed["findings"][0]["reasons"][0], "work");
+    fs::write(
+        &file,
+        f.run(&f.root, &["--json", "--filter", "project"], 0).stdout,
+    )
+    .unwrap();
+    assert!(check(2).stdout.is_empty());
+    let mut invalid: Value = serde_json::from_slice(&full).unwrap();
+    let copy = invalid["repos"][0].clone();
+    invalid["repos"].as_array_mut().unwrap().push(copy);
+    fs::write(&file, invalid.to_string()).unwrap();
+    assert!(check(2).stdout.is_empty());
+}
+
+#[test]
+fn branch_coverage_matches_individual_count_ignoring_symbolic_tracking_refs() {
+    let f = Fixture::new();
+    f.commit();
+    f.git(&["branch", "covered"]);
+    f.git(&["update-ref", "refs/remotes/demo/main", "HEAD"]);
+    fs::write(f.repo.join("new"), "v2").unwrap();
+    f.git(&["add", "new"]);
+    f.git(&["commit", "-qm", "second"]);
+    f.git(&["branch", "other"]);
+    f.git(&[
+        "symbolic-ref",
+        "refs/remotes/demo/symbolic",
+        "refs/heads/main",
+    ]);
+    let status = f.scan();
+    assert_eq!(status["otherBranches"], 1);
+    for branch in ["main", "covered", "other"] {
+        let expected = f
+            .command("git")
+            .current_dir(&f.repo)
+            .args([
+                "rev-list",
+                "--count",
+                branch,
+                "--not",
+                "refs/remotes/demo/main",
+            ])
+            .output()
+            .unwrap();
+        assert!(expected.status.success());
+        let count = String::from_utf8(expected.stdout)
+            .unwrap()
+            .trim()
+            .parse::<usize>()
+            .unwrap();
+        assert_eq!(status["uncoveredCommits"][branch], count);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "Referenzvergleich benötigt Python 3 mit curses"]
+fn classic_reference_matches_local_changes() {
+    let f = Fixture::new();
+    f.commit();
+    fs::write(f.repo.join("first file"), "staged\n").unwrap();
+    f.git(&["add", "--", "first file"]);
+    fs::write(f.repo.join("first file"), "working tree\n").unwrap();
+    fs::write(f.repo.join("neue Datei ä"), "new\n").unwrap();
+    let row = f.scan();
+    let classic = f
+        .command(env!("CARGO_BIN_EXE_gmf-rs"))
+        .args(["--classic", "--json"])
+        .arg(&f.root)
+        .output()
+        .unwrap();
+    // Schema 1 meldet offene Arbeit mit Code 1, der Rust-Scan nur Messfehler.
+    assert_eq!(classic.status.code(), Some(1));
+    let value: Value = serde_json::from_slice(&classic.stdout).unwrap();
+    assert_eq!(value["schema_version"], 1);
+    let reference = &value["repos"][0];
+    assert_eq!(row["oid"], reference["head_oid"]);
+    for key in [
+        "branch",
+        "modified",
+        "deleted",
+        "untracked",
+        "conflicts",
+        "stashes",
+    ] {
+        assert_eq!(row[key], reference[key], "{key}");
+    }
+}

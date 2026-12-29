@@ -2,7 +2,19 @@
 
 [English](installation.md) · [Deutsch](installation.de.md) · [Overview](../README.md)
 
-Gitmaster Flash requires Python 3.9+, Git 2.36+ and a UTF-8 terminal with curses.
+## Desktop app and Rust terminal
+
+The [startup guide](desktop.md) covers building from source. For a portable
+package, extract the entire folder and ensure Git is on the search path.
+Open `Gitmaster Flash.app` on macOS, `gitmaster-flash` on Linux or
+`gitmaster-flash.exe` on Windows. Run `gmf-rs` or `gmf-rs.exe` with the project
+directory in a terminal. The Linux app requires GTK 3, WebKitGTK 4.1 and
+Zenity. Windows uses WebView2. Optional `--classic` mode requires Python with
+curses. The installation scripts below leave the Rust version untouched.
+
+## Python terminal
+
+The Python version requires Python 3.9+, Git 2.36+ and a UTF-8 terminal with curses.
 The program uses the standard library. Keep the checkout or unpacked source
 archive at a stable path.
 

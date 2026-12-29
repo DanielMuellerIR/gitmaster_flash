@@ -225,6 +225,18 @@ impl Changes {
         })
     }
 
+    /// Der Aufrufer verwendet die Dateinummer dieser Ansicht. Anzeigenamen sind
+    /// weder Pfade noch Befehlsargumente. Nur bestehende Arbeitsdateien öffnen.
+    pub fn working_file(&self, file: usize) -> Result<PathBuf> {
+        let entry = self.files.get(file).ok_or("selection")?;
+        let path = entry.resolve(&self.path)?;
+        let resolved = path.canonicalize().map_err(|_| "missing")?;
+        if !resolved.starts_with(&self.path) || !resolved.is_file() || resolved != path {
+            return Err("path");
+        }
+        Ok(resolved)
+    }
+
     pub fn refresh(&self) -> Result<Self> {
         Self::read(&self.path, &self.name)
     }
@@ -275,19 +287,33 @@ impl Changes {
 }
 
 impl Change {
-    fn working(&self, git: &Git) -> Result<Working> {
-        // Keine Verzeichnisse, symbolischen Links oder Submodule als Datei übernehmen.
+    fn resolve(&self, root: &Path) -> Result<PathBuf> {
         let name = os_path(&self.raw)?;
-        let mut path = git.path.to_path_buf();
+        let mut path = root.to_owned();
         for part in Path::new(name).components() {
             let std::path::Component::Normal(part) = part else {
                 return Err("path");
             };
-            path.push(part);
-            if path.is_symlink() {
+            if part.eq_ignore_ascii_case(".git") {
                 return Err("path");
             }
+            path.push(part);
+            if let Ok(meta) = fs::symlink_metadata(&path) {
+                #[cfg(windows)]
+                let link = std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0;
+                #[cfg(unix)]
+                let link = meta.is_symlink();
+                if link {
+                    return Err("path");
+                }
+            }
         }
+        Ok(path)
+    }
+
+    fn working(&self, git: &Git) -> Result<Working> {
+        let name = os_path(&self.raw)?;
+        let path = self.resolve(git.path)?;
         let meta = match fs::symlink_metadata(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Working {

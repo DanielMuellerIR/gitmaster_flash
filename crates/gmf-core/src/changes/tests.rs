@@ -333,3 +333,31 @@ fn same_timestamp_and_size_still_stage_the_reviewed_content() {
     c.set_staged(0, &preview, true).unwrap();
     assert_eq!(f.git(&["show", ":example"]), "later");
 }
+
+#[test]
+fn editor_resolves_only_present_files_from_its_own_list() {
+    let f = Fixture::new();
+    f.initial();
+    f.file("-ü & name.txt", "a");
+    fs::remove_file(f.repo.join("first")).unwrap();
+    let data = f.changes();
+    let n = find(&data, "-ü & name.txt");
+    assert_eq!(data.working_file(n).unwrap(), f.repo.join("-ü & name.txt"));
+    assert_eq!(data.working_file(find(&data, "first")), Err("missing"));
+    assert_eq!(data.working_file(99), Err("selection"));
+    fs::remove_file(f.repo.join("-ü & name.txt")).unwrap();
+    fs::create_dir(f.repo.join("-ü & name.txt")).unwrap();
+    assert_eq!(data.working_file(n), Err("path"));
+}
+
+#[cfg(unix)]
+#[test]
+fn editor_rejects_replaced_parent_even_if_target_is_inside_repo() {
+    let f = Fixture::new();
+    fs::create_dir(f.repo.join("src")).unwrap();
+    f.file("src/example", "data");
+    let data = f.changes();
+    fs::rename(f.repo.join("src"), f.repo.join("old")).unwrap();
+    std::os::unix::fs::symlink("old", f.repo.join("src")).unwrap();
+    assert_eq!(data.working_file(0), Err("path"));
+}

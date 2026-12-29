@@ -12,20 +12,26 @@
 </head>
 <body>
   <div id="app">
-    <header id="top"></header>
+    <header id="top" data-tauri-drag-region></header>
+    <section id="editor" hidden></section>
     <aside id="sidebar"></aside>
+    <div id="resize-left" data-side="left" class="divider" role="separator" aria-orientation="vertical" tabindex="0"></div>
     <main>
       <section id="heading"></section>
       <div id="listing" tabindex="-1"></div>
       <div id="summary" role="status"></div>
     </main>
     <aside id="inspector"></aside>
+    <div id="resize-right" data-side="right" class="divider" role="separator" aria-orientation="vertical" tabindex="0"></div>
+    <section id="activity" hidden></section>
   </div>
   <dialog id="modal"></dialog>
   <script type="application/json" id="snapshot"><!-- SNAPSHOT --></script>
+  <script src="actions.js"></script>
   <script src="demo.js"></script>
   <script src="publication.js"></script>
   <script src="editor.js"></script>
+  <script src="workspace.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

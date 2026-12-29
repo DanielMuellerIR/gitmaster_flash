@@ -6,16 +6,17 @@
 
 **🌐 Sprache / Language:** [English](README.md) · [Deutsch](README.de.md)
 
-A terminal overview of the Git repositories below a directory. Review local
-changes, stashes, branches and remote status in one list, then inspect or act on
-the selected repository. It uses Git and the Python standard library.
+Gitmaster Flash lists the Git repositories under a directory. Review local
+changes, stashes, branches and remote status, then work on the selected
+repository directly.
 
-A [Rust version for macOS, Linux and Windows](docs/desktop.md) is in
-development. Press `M` in the terminal to switch between compact and table
-views and `A` to compare files. In the Tauri app press `C` to stage and
-commit selected files. You can also publish verified branches from several
-repos to GitHub after confirmation. The instructions
-below describe the existing Python version.
+The [Rust version for macOS, Linux and Windows](docs/desktop.md) includes
+a desktop app and an interactive terminal. Click a file to compare it in the
+main view. Use ↑ and ↓ to change files and Space to preview the working file.
+**C** opens the commit workflow in both apps. In the terminal, **M** switches
+between compact and table views. You can review several GitHub repositories
+and publish the approved branches together. The following instructions cover
+the existing Python version.
 
 ![Compact repository list with the command log underneath](docs/compact.svg)
 

@@ -448,3 +448,78 @@ fn merge_preview_separates_remote_files_from_outgoing_deletions() {
         }
     }
 }
+
+#[test]
+fn sync_targets_reject_ambiguous_credentials_and_local_commands() {
+    for s in [
+        "https://user:token@example.org/a",
+        "ssh://bad:pass@server/project",
+        "-oProxyCommand=x:a",
+        "file:///tmp/x",
+        "local:../repo",
+        "git@github.com:org/project.git",
+        "git@ssh.github.com:org/project.git",
+        "https://www.GITHUB.com/org/repo.git",
+        "https://example.org/a?auth=x",
+    ] {
+        assert!(Destination::server(s, "origin", "id", "spec", false).is_none());
+    }
+}
+
+#[test]
+fn sync_fetch_and_fast_forward_are_separate_and_pin_the_reviewed_tip() {
+    let f = Fixture::new();
+    git(&f.repo, &["remote", "rename", "public", "origin"]);
+    git(
+        &f.repo,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "git@example.org:group/project.git",
+        ],
+    );
+    let prepare = |action: &str| {
+        let snap = crate::scan(&f.repo, &Config::default(), |_| {}).unwrap();
+        let mut p = snap.transfer(0, 0, action).unwrap();
+        p.ticket.test_remote = Some(f.target.clone());
+        p
+    };
+    let push = prepare("push");
+    assert_eq!(push.ticket.validate(&Config::default()), Err("private"));
+    assert!(!push.commits.is_empty() && push.files.contains(&"new file.txt".to_owned()));
+    assert_eq!(push.execute(), Ok("sent"));
+    assert_eq!(git(&f.target, &["rev-parse", "main"]), f.head);
+    git(&f.repo, &["switch", "-qc", "behind", &f.base]);
+    git(&f.repo, &["branch", "-D", "main"]);
+    git(&f.repo, &["branch", "-m", "main"]);
+    git(
+        &f.repo,
+        &["update-ref", "refs/remotes/origin/main", &f.base],
+    );
+    assert_eq!(prepare("fetch").execute(), Ok("fetched"));
+    assert_eq!(git(&f.repo, &["rev-parse", "HEAD"]), f.base);
+    let pull = prepare("pull");
+    git(&f.target, &["update-ref", "refs/heads/main", &f.base]);
+    assert_eq!(pull.execute(), Err("changed"));
+    assert_eq!(git(&f.repo, &["rev-parse", "HEAD"]), f.base);
+    git(&f.target, &["update-ref", "refs/heads/main", &f.head]);
+    fs::create_dir_all(f.repo.join(".git/info")).unwrap();
+    fs::write(f.repo.join(".git/info/exclude"), "new file.txt\n").unwrap();
+    let approved = prepare("pull");
+    let ignored = f.repo.join("new file.txt");
+    fs::write(&ignored, "saved").unwrap();
+    assert_eq!(approved.execute(), Err("collision"));
+    assert!(matches!(
+        crate::scan(&f.repo, &Config::default(), |_| {})
+            .unwrap()
+            .transfer(0, 0, "pull"),
+        Err("collision")
+    ));
+    assert_eq!(fs::read_to_string(&ignored).unwrap(), "saved");
+    assert_eq!(git(&f.repo, &["rev-parse", "HEAD"]), f.base);
+    assert!(!f.repo.join(".git/HEAD.lock").exists());
+    fs::remove_file(ignored).unwrap();
+    assert_eq!(prepare("pull").execute(), Ok("pulled"));
+    assert_eq!(git(&f.repo, &["rev-parse", "HEAD"]), f.head);
+}

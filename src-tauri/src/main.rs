@@ -7,35 +7,54 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager, State, ipc::Channel};
 mod editor;
+mod files;
 mod publish;
+mod sync;
+mod window;
 
 #[derive(Default)]
 struct Workspace {
     root: Mutex<Option<PathBuf>>,
+    dropped: Mutex<Option<(u64, PathBuf)>>,
     last: Mutex<Option<Arc<Snapshot>>>,
     cancelled: Arc<AtomicBool>,
     busy: AtomicBool,
     pending: Mutex<Option<publish::Pending>>,
+    transfers: Mutex<Option<sync::Plan>>,
     editor: Mutex<Option<editor::Session>>,
     smoke: bool,
 }
 
 #[tauri::command]
-fn startup(state: State<'_, Workspace>) -> (bool, bool) {
-    (state.root.lock().unwrap().is_some(), state.smoke)
+fn startup(state: State<'_, Workspace>) -> (bool, bool, bool) {
+    (
+        state.root.lock().unwrap().is_some(),
+        state.smoke,
+        cfg!(target_os = "macos"),
+    )
 }
 
 // Der WebView darf keine Pfade an Rust übergeben. Nur der Startparameter und
-// der native Dialog bestimmen, welchen Verzeichnisbaum der Scanner lesen darf.
+// der native Dialog oder das Ablegen eines Ordners bestimmen, welchen Verzeichnisbaum der Scanner lesen darf.
 #[tauri::command]
 async fn scan(
     app: AppHandle,
     choose: bool,
+    drop_id: Option<u64>,
     progress: Channel<Snapshot>,
-) -> Result<Option<Snapshot>, &'static str> {
+) -> Result<Option<(Snapshot, String)>, &'static str> {
     let workspace = app.state::<Workspace>();
     let _operation = workspace.begin()?;
-    let candidate = if choose {
+    let candidate = if let Some(id) = drop_id {
+        let (_, path) = workspace
+            .dropped
+            .lock()
+            .unwrap()
+            .take()
+            .filter(|(n, _)| *n == id)
+            .ok_or("selection")?;
+        Some(path)
+    } else if choose {
         let Some(folder) = rfd::AsyncFileDialog::new().pick_folder().await else {
             return Ok(None);
         };
@@ -53,13 +72,17 @@ async fn scan(
             gmf_core::scan_with_cancel(root, &Config::load()?, &state.cancelled, |partial| {
                 let _ = progress.send(partial.clone());
             })?;
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut key = DefaultHasher::new();
+        root.canonicalize().map_err(|_| "folder")?.hash(&mut key);
         if candidate.is_some() {
             *current = candidate;
         }
         *state.pending.lock().unwrap() = None;
+        *state.transfers.lock().unwrap() = None;
         *state.editor.lock().unwrap() = None;
         *state.last.lock().unwrap() = Some(Arc::new(data.clone()));
-        Ok(Some(data))
+        Ok(Some((data, format!("{:016x}", key.finish()))))
     })
     .await
     .map_err(|_| "scan")?
@@ -92,10 +115,31 @@ async fn file_diff(
         .map_err(|_| "diff")?
 }
 
+#[tauri::command]
+async fn repo_details(
+    state: State<'_, Workspace>,
+    time: u64,
+    repo: usize,
+) -> Result<gmf_core::details::Details, &'static str> {
+    let data = state
+        .last
+        .lock()
+        .unwrap()
+        .clone()
+        .filter(|s| s.time == u128::from(time))
+        .ok_or("selection")?;
+    tauri::async_runtime::spawn_blocking(move || data.details(repo))
+        .await
+        .map_err(|_| "git")?
+}
+
 // Ein unsichtbarer Testlauf prüft den eingebetteten WebView, IPC und die Tabelle.
 #[tauri::command]
-fn finish_smoke(app: AppHandle, success: bool) {
+fn finish_smoke(app: AppHandle, success: bool, checks: serde_json::Value) {
     if app.state::<Workspace>().smoke {
+        if !success {
+            eprintln!("WebView: {checks}");
+        }
         app.exit(if success { 0 } else { 1 });
     }
 }
@@ -121,7 +165,9 @@ fn main() {
                     handle.exit(2);
                 });
             } else {
-                app.get_webview_window("main").unwrap().show()?;
+                let main = app.get_webview_window("main").unwrap();
+                window::attach(main.clone());
+                main.show()?;
             }
             Ok(())
         })
@@ -130,10 +176,17 @@ fn main() {
             scan,
             cancel_scan,
             file_diff,
+            repo_details,
+            files::working_action,
+            files::inventory_file,
+            files::editors,
+            files::choose_editor,
             editor::open_changes,
             editor::change_diff,
             editor::stage_change,
             editor::commit_changes,
+            sync::plan_transfers,
+            sync::run_transfers,
             publish::preview_publication,
             publish::check_publication,
             publish::confirm_publication,

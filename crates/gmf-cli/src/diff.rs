@@ -147,3 +147,236 @@ fn terminal_text(input: &str) -> String {
 fn diff_text_cannot_send_terminal_commands() {
     assert_eq!(terminal_text("+\x1b[2J\tok"), "+\\u{1b}[2J    ok");
 }
+
+// Die Auswahl enthält ausschließlich explizit angekreuzte Vormerkungen und
+// neu vorgemerkte Dateien dieser Sitzung. Jede Git-Änderung liefert eine
+// neue Ansicht zurück. Dabei können sich die Dateinummern verschieben.
+pub fn edit(
+    term: &mut ratatui::DefaultTerminal,
+    data: Changes,
+    de: bool,
+) -> std::io::Result<String> {
+    use super::confirm::{key, prompt};
+    use crossterm::event::KeyCode::*;
+    use std::collections::BTreeSet;
+    let tr = |a, b| if de { a } else { b };
+    let Some(mut view) = Viewer::new(data, de) else {
+        return Ok(tr("Keine Änderungen", "No changes").into());
+    };
+    let mut chosen = BTreeSet::<String>::new();
+    let mut y = 0;
+    let mut x = 0;
+    let mut note = "";
+    let mut dirty = false;
+    loop {
+        let f = &view.data.files[view.file];
+        term.draw(|frame| {
+            let [heading, body, state, footer] = Layout::vertical([
+                Constraint::Length(1),
+                Constraint::Min(1),
+                Constraint::Length(1),
+                Constraint::Length(1),
+            ])
+            .areas(frame.area());
+            frame.render_widget(
+                Line::from(format!(
+                    " {} · {}   {} {}",
+                    view.data.name,
+                    view.data.branch,
+                    chosen.len(),
+                    tr("ausgewählt", "selected")
+                ))
+                .bold()
+                .fg(ACCENT),
+                heading,
+            );
+            view.draw(frame, body, &mut y, &mut x);
+            let status = if !note.is_empty() {
+                note
+            } else if view.data.blocked.is_some() {
+                tr(
+                    "Schreiben gesperrt · Git-Zustand prüfen",
+                    "Read only · check Git state",
+                )
+            } else if chosen.contains(&f.name) {
+                tr("[x] Vorgemerkt und ausgewählt", "[x] Staged and selected")
+            } else if f.staged {
+                tr(
+                    "[ ] Vorgemerkt · Leertaste wählt aus",
+                    "[ ] Staged · Space selects",
+                )
+            } else {
+                tr("Nicht vorgemerkt · + vormerken", "Unstaged · + stage file")
+            };
+            frame.render_widget(Line::from(format!(" {status}")).fg(HEADING), state);
+            frame.render_widget(
+                Line::from(tr(
+                    " ←→ Datei · 1/2/3 Diff · +/- Vormerkung · Leertaste Auswahl · C Commit · Esc",
+                    " ←→ File · 1/2/3 Diff · +/- Stage · Space Select · C Commit · Esc",
+                ))
+                .bold(),
+                footer,
+            );
+        })?;
+        note = "";
+        match key()? {
+            Esc | Char('q') => {
+                return Ok(if dirty {
+                    tr("Vormerkungen aktualisiert", "Staging updated")
+                } else {
+                    tr("Keine Änderungen übernommen", "No changes applied")
+                }
+                .into());
+            }
+            k @ (Left | Right | Char('1'..='3')) => {
+                match k {
+                    Left => view.change(-1, None),
+                    Right => view.change(1, None),
+                    Char(c) => view.change(0, Some(c as usize - '1' as usize)),
+                    _ => {}
+                }
+                y = 0;
+                x = 0;
+            }
+            Up => y = y.saturating_sub(1),
+            Down => y = y.saturating_add(1),
+            PageUp => y = y.saturating_sub(10),
+            PageDown => y = y.saturating_add(10),
+            Char('h') => x = x.saturating_sub(10),
+            Char('l') => x = x.saturating_add(10),
+            Char(' ') if f.staged && !chosen.remove(&f.name) => {
+                chosen.insert(f.name.clone());
+            }
+            Char(c @ ('+' | '-')) => {
+                let stage = c == '+';
+                if stage && !f.unstaged || !stage && !f.staged || view.data.blocked.is_some() {
+                    note = tr("Aktion nicht verfügbar", "Action unavailable");
+                    continue;
+                }
+                let layer = if stage { "unstaged" } else { "staged" };
+                let Ok(preview) = view.data.preview(view.file, layer) else {
+                    note = tr("Vorschau nicht verfügbar", "Preview unavailable");
+                    continue;
+                };
+                let title = if stage && f.staged {
+                    tr(
+                        "Teilvormerkung durch gesamte Datei ersetzen?",
+                        "Replace partial staging with entire file?",
+                    )
+                } else if stage {
+                    tr("Gesamte Datei vormerken?", "Stage entire file?")
+                } else {
+                    tr(
+                        "Vormerkung aufheben? Arbeitsdatei bleibt unverändert.",
+                        "Unstage? Working file remains unchanged.",
+                    )
+                };
+                let mut lines = vec![format!(
+                    "{} · {} · {}",
+                    view.data.name, view.data.branch, f.name
+                )];
+                lines.extend(preview.text.lines().map(terminal_text));
+                if prompt(term, title, &lines, Some(if stage { "+" } else { "-" }), de)?.is_none() {
+                    continue;
+                }
+                let name = f.name.clone();
+                let next = match view.data.set_staged(view.file, &preview, stage) {
+                    Ok(next) => next,
+                    Err(_) => {
+                        return Ok(tr(
+                            "! Vormerkung prüfen · Git-Stand neu einlesen",
+                            "! Check staging · rescan Git status",
+                        )
+                        .into());
+                    }
+                };
+                if stage {
+                    chosen.insert(name.clone());
+                } else {
+                    chosen.remove(&name);
+                }
+                dirty = true;
+                if next.files.is_empty() {
+                    return Ok(tr("Vormerkung aufgehoben", "Unstaged").into());
+                }
+                let pos = next
+                    .files
+                    .iter()
+                    .position(|v| v.name == name)
+                    .unwrap_or_default();
+                chosen.retain(|name| next.files.iter().any(|f| f.staged && f.name == *name));
+                view.data = next;
+                view.file = pos;
+                view.layer = if stage { 1 } else { 0 };
+                view.load();
+                x = 0;
+                y = 0;
+            }
+            Char('c' | 'C') => {
+                if view.data.commit_blocked.is_some() {
+                    note = tr(
+                        "Commit gesperrt · Hooks, Signatur oder Git-Zustand prüfen",
+                        "Commit blocked · check hooks, signing or Git state",
+                    );
+                    continue;
+                }
+                if chosen.is_empty() {
+                    note = tr(
+                        "Zuerst vorgemerkte Dateien mit Leertaste auswählen",
+                        "Select staged files with Space first",
+                    );
+                    continue;
+                }
+                let ids = view
+                    .data
+                    .files
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, f)| (f.staged && chosen.contains(&f.name)).then_some(i))
+                    .collect::<Vec<_>>();
+                let mut lines = vec![format!("{} · {}", view.data.name, view.data.branch)];
+                lines.extend(ids.iter().map(|i| view.data.files[*i].name.clone()));
+                let Some(message) = prompt(
+                    term,
+                    tr(
+                        "Nur ausgewählte Vormerkungen",
+                        "Only selected staged versions",
+                    ),
+                    &lines,
+                    None,
+                    de,
+                )?
+                else {
+                    continue;
+                };
+                lines.push(String::new());
+                lines.push(message.clone());
+                if prompt(
+                    term,
+                    tr("Lokal committen?", "Commit locally?"),
+                    &lines,
+                    Some("commit"),
+                    de,
+                )?
+                .is_none()
+                {
+                    continue;
+                }
+                return Ok(match view.data.commit(&ids, &message) {
+                    Ok(oid) => format!("Commit · {oid}"),
+                    Err("uncertain") => tr(
+                        "! Ausgang unklar · git log -1 und git status prüfen",
+                        "! Outcome uncertain · check git log -1 and git status",
+                    )
+                    .into(),
+                    Err(_) => tr(
+                        "! Commit gestoppt · Zustand und Git-Identität prüfen",
+                        "! Commit stopped · check state and Git identity",
+                    )
+                    .into(),
+                });
+            }
+            _ => {}
+        }
+    }
+}

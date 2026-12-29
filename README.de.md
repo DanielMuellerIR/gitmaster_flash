@@ -6,17 +6,18 @@
 
 **🌐 Sprache / Language:** [English](README.md) · [Deutsch](README.de.md)
 
-Eine Terminal-Übersicht über die Git-Repositories unterhalb eines Ordners.
-Die Liste zeigt lokale Änderungen, Stashes, Branches und den Remote-Status.
-Das ausgewählte Repository lässt sich direkt prüfen und bearbeiten.
-Gitmaster Flash verwendet die Python-Standardbibliothek und Git.
+Gitmaster Flash zeigt die Git-Repositories eines Ordners in einer Liste.
+Du siehst lokale Änderungen, Stashes, Branches und den Remote-Status
+und kannst direkt im ausgewählten Repo weiterarbeiten.
 
-Die [Rust-Version für macOS, Linux und Windows](docs/desktop.de.md) ist in
-Entwicklung. Im Terminal wechselt `M` zwischen Kompaktansicht und Tabelle.
-`A` öffnet dort den Dateivergleich. In der Tauri-App öffnet `C` die
-Dateiauswahl zum Vormerken und Committen. Geprüfte Branches mehrerer Repos
-lassen sich nach Bestätigung gemeinsam auf GitHub veröffentlichen. Die folgenden
-Anleitungen beschreiben die bisherige Python-Version.
+Die [Rust-Version für macOS, Linux und Windows](docs/desktop.de.md) bietet
+eine Desktop-App und ein interaktives Terminal. Ein Klick auf eine Datei
+öffnet den Vergleich direkt in der Übersicht. Mit ↑ und ↓ die Datei wechseln,
+mit der Leertaste die Arbeitsdatei ansehen. **C** öffnet die Commit-Auswahl
+in beiden Programmen. Im Terminal wechselt **M** zwischen kompakter Ansicht
+und Tabelle. Mehrere GitHub-Repos lassen sich gemeinsam prüfen und nach
+Bestätigung veröffentlichen. Die folgenden Anleitungen beschreiben die
+weiterhin verfügbare Python-Version.
 
 ![Kompakte Repo-Liste mit dem Befehlsprotokoll darunter](docs/compact.de.svg)
 

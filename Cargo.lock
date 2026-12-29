@@ -1207,11 +1207,14 @@ dependencies = [
 name = "gitmaster-flash"
 version = "0.34.8"
 dependencies = [
+ "base64 0.23.1",
  "gmf-core",
  "rfd",
  "serde_json",
  "tauri",
  "tauri-build",
+ "tempfile",
+ "url",
 ]
 
 [[package]]
@@ -1271,6 +1274,7 @@ dependencies = [
  "crossterm",
  "gmf-core",
  "ratatui",
+ "serde",
  "serde_json",
  "tempfile",
  "unicode-segmentation",

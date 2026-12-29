@@ -1,6 +1,9 @@
 //! GitHub-Freigaben werden ausschließlich aus dem letzten Scan erzeugt.
 //! Der Aufrufer wählt Indizes, niemals URLs, Commit-IDs oder Ref-Namen.
+mod sync;
 mod transfer;
+use sync::Purpose;
+pub use sync::{Step, Transfer};
 
 use super::{Config, Git, Repo, Snapshot, display, refs, status};
 use serde::Serialize;
@@ -59,6 +62,7 @@ impl Destination {
 
 #[derive(Clone)]
 struct Ticket {
+    purpose: Purpose,
     #[cfg(test)]
     test_remote: Option<PathBuf>,
     path: PathBuf,
@@ -175,6 +179,7 @@ impl Entry {
             return Err("current");
         }
         let ticket = Ticket {
+            purpose: Purpose::Publish,
             #[cfg(test)]
             test_remote: None,
             path: repo.path.clone(),
@@ -304,13 +309,20 @@ impl Ticket {
                 return Err("unsupported");
             }
         }
-        if read(&["symbolic-ref", "-q", "HEAD"])?.trim_ascii() != self.reference().as_bytes() {
+        if read(&["symbolic-ref", "--no-recurse", "-q", "HEAD"])?.trim_ascii()
+            != self.reference().as_bytes()
+        {
             return Err("changed");
         }
         let mut row = Repo::default();
         status::inspect(&git, &mut row).map_err(|_| "changed")?;
         if row.oid != self.head || row.branch != self.branch || !row.named_branch {
             return Err("changed");
+        }
+        if self.purpose == Purpose::Fetch {
+            refs::inspect(&git, &mut row).map_err(|_| "changed")?;
+            self.match_remote(&row)?;
+            return Ok(());
         }
         if row.modified + row.deleted + row.untracked + row.conflicts + row.modules > 0
             || !row.operation.is_empty()
@@ -327,16 +339,81 @@ impl Ticket {
             }
         }
         refs::inspect(&git, &mut row).map_err(|_| "changed")?;
-        if row.remotes.iter().filter(|r| r.public).count() != 1
-            || row.destination.as_ref() != Some(&self.destination)
-            || !row
-                .remotes
-                .iter()
-                .any(|r| r.public && r.checked && r.behind == 0 && r.ahead > 0 && !r.equal)
-        {
-            return Err("changed");
+        self.match_remote(&row)?;
+        if matches!(self.purpose, Purpose::Pull | Purpose::Push) {
+            let host = refs::endpoint(&self.destination.url).0;
+            if host.is_empty()
+                || refs::github_host(&host)
+                || !cfg.sync_remote_hosts.iter().any(|entry| {
+                    entry
+                        .trim()
+                        .trim_end_matches('.')
+                        .eq_ignore_ascii_case(&host)
+                })
+            {
+                return Err("private");
+            }
         }
-        let range = format!("{}..{}", self.destination.base, self.head);
+        let range = if self.purpose == Purpose::Pull {
+            if matches!(git.run(&["config","--type=bool","--get","core.sparseCheckout"]),Ok((0,v)) if v.trim_ascii()==b"true")
+            {
+                return Err("unsupported");
+            }
+            for scope in ["--local", "--worktree"] {
+                if !matches!(
+                    git.run(&[
+                        "config",
+                        scope,
+                        "--includes",
+                        "--name-only",
+                        "--get-regexp",
+                        r"^(filter\.|hook\.)"
+                    ]),
+                    Ok((1, _))
+                ) {
+                    return Err("unsupported");
+                }
+            }
+            if read(&["ls-tree", "-r", "-z", &self.destination.base])?
+                .split(|v| *v == 0)
+                .any(|line| line.starts_with(b"160000 "))
+            {
+                return Err("submodule");
+            }
+            // Auch von .git/info/exclude ausgeblendete Dateien darf der
+            // Checkout nicht überschreiben. Git betrachtet diese als ersetzbar.
+            let added = read(&[
+                "diff-tree",
+                "-r",
+                "--no-commit-id",
+                "--no-renames",
+                "--diff-filter=A",
+                "--name-only",
+                "-z",
+                &self.head,
+                &self.destination.base,
+                "--",
+            ])?;
+            for raw in added.split(|b| *b == 0).filter(|p| !p.is_empty()) {
+                let name = std::str::from_utf8(raw).map_err(|_| "unsupported")?;
+                let mut path = self.path.clone();
+                let mut components = std::path::Path::new(name).components().peekable();
+                while let Some(part) = components.next() {
+                    let std::path::Component::Normal(part) = part else {
+                        return Err("unsupported");
+                    };
+                    path.push(part);
+                    match std::fs::symlink_metadata(&path) {
+                        Ok(m) if components.peek().is_some() && m.is_dir() => (),
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                        _ => return Err("collision"),
+                    }
+                }
+            }
+            format!("{}..{}", self.head, self.destination.base)
+        } else {
+            format!("{}..{}", self.destination.base, self.head)
+        };
         // Auch beim Ersetzen eines bestehenden LFS-Zeigers bleibt seine
         // Versionszeile gleich. Deshalb ebenfalls die geänderte Objekt-ID prüfen.
         if !read(&[
@@ -355,6 +432,9 @@ impl Ticket {
         .is_empty()
         {
             return Err("lfs");
+        }
+        if self.purpose == Purpose::Pull {
+            return Ok(());
         }
         // Ein Ausschluss gilt nur für den Inhaltsvergleich. Ausgehende Commits
         // dürfen darin genannte Pfade auch nicht vorübergehend enthalten.

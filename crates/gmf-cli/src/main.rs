@@ -2,7 +2,9 @@ use clap::{Parser, ValueEnum};
 use gmf_core::{Config, Remote, Repo};
 use std::io::{self, IsTerminal, Write};
 mod compact;
+mod confirm;
 mod diff;
+mod legacy;
 mod publication;
 mod terminal;
 use std::path::PathBuf;
@@ -28,12 +30,19 @@ enum Language {
 #[command(
     name = "gmf-rs",
     version,
-    about = "Gitmaster Flash · Local scan / Lokaler Scan (no fetch or push)"
+    after_help = "gmf-rs --classic [args] · Python CLI with SSH / Python-CLI mit SSH",
+    about = "Gitmaster Flash · Local scan / Lokaler Scan · Interactive actions / Interaktive Aktionen"
 )]
 struct Args {
     /// Repository or parent directory / Repo oder übergeordneter Ordner
     #[arg(default_value = ".")]
     root: PathBuf,
+    /// Compare a complete gmf.local.v1 file / Vollständigen Stand vergleichen
+    #[arg(long,conflicts_with_all=["github_preview","interactive","compact","table","filter","view"])]
+    against: Option<PathBuf>,
+    /// Return directory to the interactive shell wrapper
+    #[arg(long, hide = true)]
+    cd_file: Option<PathBuf>,
     /// Machine-readable gmf.local.v1 / Maschinenlesbare Ausgabe
     #[arg(long, conflicts_with = "list")]
     json: bool,
@@ -125,6 +134,22 @@ fn state(repo: &Repo, de: bool) -> String {
 fn run(args: Args, de: bool, out: &mut impl Write) -> Result<bool, &'static str> {
     let config = Config::load()?;
     let mut data = gmf_core::scan(&args.root, &config, |_| {})?;
+    if let Some(file) = &args.against {
+        let findings = data.compare(file)?;
+        if args.json {
+            serde_json::to_writer(
+                &mut *out,
+                &serde_json::json!({"format":"gmf.compare.v1","findings":findings}),
+            )
+            .map_err(|_| "output")?;
+            writeln!(out).map_err(|_| "output")?;
+        } else {
+            for f in &findings {
+                writeln!(out, "{}  {}", f.name, f.reasons.join(", ")).map_err(|_| "output")?;
+            }
+        }
+        return Ok(!findings.is_empty());
+    }
     let tty = io::stdin().is_terminal() && io::stdout().is_terminal();
     if args.interactive && !tty {
         return Err("terminal");
@@ -141,7 +166,13 @@ fn run(args: Args, de: bool, out: &mut impl Write) -> Result<bool, &'static str>
     if args.github_preview {
         return publication::print(&data, de, args.json, out);
     } else if args.json {
-        serde_json::to_writer(&mut *out, &data).map_err(|_| "output")?;
+        if args.filter.is_empty() && args.view == View::All {
+            serde_json::to_writer(&mut *out, &data).map_err(|_| "output")?;
+        } else {
+            let mut value = serde_json::to_value(&data).map_err(|_| "output")?;
+            value["filtered"] = true.into();
+            serde_json::to_writer(&mut *out, &value).map_err(|_| "output")?;
+        }
         writeln!(out).map_err(|_| "output")?;
     } else if args.compact {
         let width = if tty {
@@ -210,6 +241,10 @@ fn run(args: Args, de: bool, out: &mut impl Write) -> Result<bool, &'static str>
 }
 
 fn main() -> ExitCode {
+    let mut raw = std::env::args_os().skip(1);
+    if raw.next().as_deref() == Some(std::ffi::OsStr::new("--classic")) {
+        return legacy::run(raw);
+    }
     let args = Args::parse();
     let de = args.lang.map_or_else(
         || std::env::var("LANG").is_ok_and(|s| s.starts_with("de")),
@@ -220,6 +255,8 @@ fn main() -> ExitCode {
         Ok(true) => ExitCode::FAILURE,
         Err(kind) => {
             let error = match (kind, de) {
+                ("snapshot", true) => "Kein lesbarer, vollständiger gmf.local.v1-Stand.",
+                ("snapshot", false) => "Expected a complete gmf.local.v1 snapshot.",
                 ("terminal", true) => "Interaktives Terminal nicht verfügbar.",
                 ("terminal", false) => "Interactive terminal unavailable.",
                 ("config", true) => "Konfiguration nicht lesbar oder ungültig.",

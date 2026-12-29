@@ -1,6 +1,6 @@
 //! Nur lokal gespeicherte Tracking-Refs. URLs bleiben in diesem Modul.
 use super::{Config, Git, Remote, Repo, display, status};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 struct Target {
@@ -10,7 +10,12 @@ struct Target {
     unusual: bool,
 }
 
-fn endpoint(raw: &str) -> (String, String) {
+pub(crate) fn github_host(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == "github.com" || host.ends_with(".github.com")
+}
+
+pub(crate) fn endpoint(raw: &str) -> (String, String) {
     // SCP-Schreibweise nur bei einem Host vor dem ersten Schrägstrich.
     let parsed = if raw.contains("://") {
         url::Url::parse(raw)
@@ -116,6 +121,7 @@ pub fn inspect(git: &Git, repo: &mut Repo) -> Result<(), ()> {
         });
     let raw = git.run_git(REFS)?;
     let mut refs = BTreeMap::new();
+    let mut local_ids = BTreeMap::new();
     let mut head_matches = !repo.named_branch;
     for line in raw.split(|&b| b == b'\n').filter(|s| !s.is_empty()) {
         let values = line.split(|&b| b == 0).collect::<Vec<_>>();
@@ -128,6 +134,7 @@ pub fn inspect(git: &Git, repo: &mut Repo) -> Result<(), ()> {
         }
         if let Some(local) = name.strip_prefix(b"refs/heads/") {
             let branch = display(local);
+            local_ids.insert(branch.clone(), id);
             if *current == b"*" {
                 head_matches = branch == repo.branch && id == repo.oid;
             }
@@ -146,7 +153,7 @@ pub fn inspect(git: &Git, repo: &mut Repo) -> Result<(), ()> {
             .fetch
             .iter()
             .chain(&target.push)
-            .any(|s| endpoint(s).0 == "github.com");
+            .any(|s| github_host(&endpoint(s).0));
         let mut r = Remote {
             name: display(name.as_bytes()),
             sync: sync == Some(name),
@@ -183,6 +190,17 @@ pub fn inspect(git: &Git, repo: &mut Repo) -> Result<(), ()> {
                                 !target.push.is_empty(),
                             );
                         }
+                        measured.destination = if public {
+                            repo.destination.clone()
+                        } else {
+                            super::publication::Destination::server(
+                                &target.fetch[0],
+                                name,
+                                id,
+                                &target.specs[0],
+                                !target.push.is_empty(),
+                            )
+                        };
                         r = measured;
                     } else {
                         r.error = true;
@@ -192,6 +210,7 @@ pub fn inspect(git: &Git, repo: &mut Repo) -> Result<(), ()> {
         }
         repo.remotes.push(r);
     }
+    coverage(git, repo, &local_ids, &refs)?;
     // Kein Ergebnis für eine inzwischen gewechselte Zuordnung ausliefern.
     if git.run_git(REFS)? != raw || settings(git)? != config {
         return Err(());
@@ -256,6 +275,97 @@ fn compare(git: &Git, head: &str, remote: &str, key: &str, result: &mut Remote) 
             0 => result.equal = true,
             1 => result.different = true,
             _ => return Err(()),
+        }
+    }
+    Ok(())
+}
+
+// Nur direkte Tracking-Refs zählen. Die Sammelabfrage ist bei vielen
+// lokalen Zweigen günstiger als ein rev-list pro unterschiedlicher Spitze.
+fn coverage(
+    git: &Git,
+    repo: &mut Repo,
+    local: &BTreeMap<String, &str>,
+    refs: &BTreeMap<String, (&str, bool)>,
+) -> Result<(), ()> {
+    let remote: BTreeSet<_> = refs
+        .values()
+        .filter_map(|(id, symbolic)| (!symbolic).then_some(*id))
+        .collect();
+    let mut covered = remote.clone();
+    let missing = local
+        .values()
+        .copied()
+        .filter(|id| !covered.contains(id))
+        .collect::<BTreeSet<_>>();
+    if missing.len() > remote.len() {
+        for id in &remote {
+            let out = git.run_git(&[
+                "for-each-ref",
+                "--format=%(objectname)",
+                "--merged",
+                id,
+                "refs/heads/",
+            ])?;
+            for line in out.split(|b| *b == b'\n') {
+                if let Some((_, oid)) = local.iter().find(|(_, oid)| oid.as_bytes() == line) {
+                    covered.insert(*oid);
+                }
+            }
+            if missing.is_subset(&covered) {
+                break;
+            }
+        }
+    }
+    let mut counts = BTreeMap::new();
+    let mut shallow = None;
+    for (name, _, _, coverage) in &mut repo.branches {
+        let id = local[name];
+        if covered.contains(id) {
+            *coverage = "covered";
+            repo.uncovered_commits.insert(name.clone(), 0);
+            continue;
+        }
+        let count = if let Some(value) = counts.get(id) {
+            *value
+        } else {
+            let mut args = vec!["rev-list", "--count", id];
+            if !remote.is_empty() {
+                args.push("--not");
+                args.extend(remote.iter().copied())
+            }
+            let raw = git.run_git(&args)?;
+            let n = std::str::from_utf8(raw.trim_ascii())
+                .map_err(|_| ())?
+                .parse::<usize>()
+                .map_err(|_| ())?;
+            counts.insert(id, n);
+            n
+        };
+        if count > 0 && shallow.is_none() {
+            shallow = Some(
+                match git
+                    .run_git(&["rev-parse", "--is-shallow-repository"])?
+                    .trim_ascii()
+                {
+                    b"false" => false,
+                    b"true" => true,
+                    _ => return Err(()),
+                },
+            );
+        }
+        *coverage = if count == 0 {
+            "covered"
+        } else if shallow == Some(true) {
+            "unknown"
+        } else {
+            "uncovered"
+        };
+        if *coverage != "unknown" {
+            repo.uncovered_commits.insert(name.clone(), count);
+        }
+        if *coverage != "covered" && name != &repo.branch {
+            repo.other_branches += 1;
         }
     }
     Ok(())

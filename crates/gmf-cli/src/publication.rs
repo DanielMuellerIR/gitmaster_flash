@@ -1,12 +1,20 @@
-//! Nur die lokale Vorschau. Die native Freigabe gehört zur Desktop-App.
+//! Vorschau und ausdrückliche Freigabe für Veröffentlichungen und Sync.
 use gmf_core::{Snapshot, publication::Entry};
 use std::io::Write;
 
 fn reason(key: &str, de: bool) -> &'static str {
     let labels = match key {
         "target" => (
-            "GitHub-Ziel nicht eindeutig oder nicht unterstützt",
-            "Ambiguous or unsupported GitHub target",
+            "Ziel nicht eindeutig oder nicht unterstützt",
+            "Ambiguous or unsupported target",
+        ),
+        "private" => (
+            "Sync-Server in sync_remote_hosts eintragen",
+            "Add the sync server to sync_remote_hosts",
+        ),
+        "collision" => (
+            "Lokale Datei im Weg. Auch ignorierte Pfade prüfen",
+            "Local file in the way. Check ignored paths too",
         ),
         "branch" => ("Kein Branch", "No branch"),
         "duplicate" => ("Zielbranch mehrfach gewählt", "Duplicate target branch"),
@@ -120,4 +128,258 @@ pub fn print(
         }
     }
     Ok(entries.iter().any(|e| e.reason.is_some()) || data.repos.iter().any(|r| r.access))
+}
+
+/// Zwei getrennte Freigaben. Der nicht-interaktive Modus ruft diese Funktion
+/// nie auf. Die zweite Seite listet auch ausgelassene und gesperrte Ziele.
+pub fn interact(
+    term: &mut ratatui::DefaultTerminal,
+    data: &Snapshot,
+    ids: &[usize],
+    de: bool,
+) -> std::io::Result<Vec<String>> {
+    use super::confirm::{prompt, report};
+    let tr = |a, b| if de { a } else { b };
+    let Ok(mut batch) = data.publication(ids) else {
+        return Ok(vec![
+            tr("! Vorschau fehlgeschlagen", "! Preview failed").into(),
+        ]);
+    };
+    let mut list = Vec::new();
+    let mut eligible = Vec::new();
+    for entry in batch.entries() {
+        if entry.reason.is_none() {
+            eligible.push(entry.index);
+        }
+        list.extend(lines(entry, de));
+        list.push(String::new());
+    }
+    let title = format!(
+        " GitHub · {} · {} / {}",
+        tr("Lokal, alle markierten Repos", "Local, all marked repos"),
+        eligible.len(),
+        ids.len()
+    );
+    if eligible.is_empty() {
+        report(term, &title, &list, de)?;
+        return Ok(vec![]);
+    }
+    if prompt(
+        term,
+        &format!("{title} · {}", tr("Ziele abrufen?", "Fetch targets?")),
+        &list,
+        Some("fetch"),
+        de,
+    )?
+    .is_none()
+    {
+        return Ok(vec![]);
+    }
+    term.draw(|frame| {
+        frame.render_widget(
+            ratatui::widgets::Paragraph::new(tr(" Prüfe GitHub …", " Checking GitHub …")),
+            frame.area(),
+        )
+    })?;
+    if batch.verify(&eligible).is_err() {
+        let message = vec![tr("! Prüfung fehlgeschlagen", "! Verification failed").into()];
+        report(term, &title, &message, de)?;
+        return Ok(message);
+    }
+    list.clear();
+    let mut count = 0;
+    for entry in batch.entries() {
+        if entry.checked {
+            count += 1;
+        }
+        list.push(
+            if entry.checked {
+                tr("✓ Zum Push freigegeben", "✓ Eligible for push")
+            } else {
+                tr("– Wird ausgelassen", "– Will skip")
+            }
+            .into(),
+        );
+        list.extend(lines(entry, de));
+        list.push(String::new());
+    }
+    if count == 0 {
+        report(
+            term,
+            tr("Kein Ziel freigegeben", "No targets verified"),
+            &list,
+            de,
+        )?;
+        return Ok(vec![]);
+    }
+    let title = format!(
+        " GitHub · {} {count} / {} · {}",
+        tr("Push für", "Push for"),
+        ids.len(),
+        tr("geprüfte Branches senden?", "send verified branches?")
+    );
+    if prompt(term, &title, &list, Some("push"), de)?.is_none() {
+        return Ok(vec![]);
+    }
+    term.draw(|frame| {
+        frame.render_widget(
+            ratatui::widgets::Paragraph::new(tr(" Push läuft …", " Pushing …")),
+            frame.area(),
+        )
+    })?;
+    let result = batch
+        .publish()
+        .into_iter()
+        .map(|item| format!("{} · {}", item.name, item.status))
+        .collect::<Vec<_>>();
+    report(
+        term,
+        tr(
+            "Ergebnis · bei unklarem Ausgang Serverstand prüfen",
+            "Results · check server if outcome is uncertain",
+        ),
+        &result,
+        de,
+    )?;
+    Ok(result)
+}
+
+pub fn sync(
+    term: &mut ratatui::DefaultTerminal,
+    data: &Snapshot,
+    repo: Option<usize>,
+    action: &str,
+    de: bool,
+) -> std::io::Result<Vec<String>> {
+    use super::confirm::{prompt, report};
+    let tr = |a, b| if de { a } else { b };
+    let all = action == "all";
+    let action = if all { "fetch" } else { action };
+    let mut pairs = Vec::new();
+    let mut labels = Vec::new();
+    for (i, r) in data.repos.iter().enumerate() {
+        if !all && Some(i) != repo {
+            continue;
+        }
+        for (j, m) in r.remotes.iter().enumerate() {
+            if action == "fetch" || m.sync && !m.public {
+                pairs.push((i, j));
+                labels.push(format!(" {}  {} · {}", pairs.len(), r.name, m.name));
+            }
+        }
+    }
+    if pairs.is_empty() {
+        report(
+            term,
+            tr("Kein passendes Remote", "No suitable remote"),
+            &[],
+            de,
+        )?;
+        return Ok(vec![]);
+    }
+    if !all && pairs.len() > 1 {
+        let Some(choice) = super::confirm::input(
+            term,
+            tr("Remote auswählen", "Select remote"),
+            &labels,
+            tr(
+                " Nummer · ↵ Weiter · Esc Abbruch",
+                " Number · ↵ Continue · Esc Cancel",
+            ),
+            de,
+        )?
+        else {
+            return Ok(vec![]);
+        };
+        let Some(&pair) = choice
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|n| pairs.get(n))
+        else {
+            return Ok(vec![]);
+        };
+        pairs = vec![pair];
+    }
+    let Ok(steps) = data.steps(&pairs, action) else {
+        return Ok(vec![]);
+    };
+    let mut lines = Vec::new();
+    let mut plans = Vec::new();
+    for s in steps {
+        if let Some(p) = s.plan {
+            lines.push(format!(
+                "{} · {} · {} · {}",
+                p.name, p.remote, p.project, p.branch
+            ));
+            lines.push(format!("HEAD {} · Remote {}", p.head, p.base));
+            lines.extend(p.commits.clone());
+            lines.extend(p.files.clone());
+            plans.push(p);
+        } else {
+            lines.push(format!(
+                "– {} · {} · {}",
+                data.repos[s.repo].name,
+                data.repos[s.repo].remotes[s.remote].name,
+                reason(s.reason.unwrap_or("target"), de)
+            ));
+        }
+    }
+    let effect = match action {
+        "fetch" if all => tr(
+            "Alle geeigneten Ziele im Ordner abrufen, auch außerhalb des Filters?",
+            "Fetch all eligible targets in the folder, even if filtered out?",
+        ),
+        "fetch" => tr("Tracking-Branch abrufen?", "Fetch the tracking branch?"),
+        "push" => tr(
+            "Commit an privates Sync-Ziel senden?",
+            "Push commit to private sync remote?",
+        ),
+        _ => tr(
+            "Fast-Forward in Arbeitskopie übernehmen?",
+            "Fast-forward working tree?",
+        ),
+    };
+    if plans.is_empty() {
+        report(
+            term,
+            tr("Keine Freigabe möglich", "No eligible targets"),
+            &lines,
+            de,
+        )?;
+        return Ok(vec![]);
+    }
+    if prompt(
+        term,
+        &format!("{} · {effect}", plans.len()),
+        &lines,
+        Some(action),
+        de,
+    )?
+    .is_none()
+    {
+        return Ok(vec![]);
+    }
+    let mut outcomes = Vec::new();
+    for p in plans {
+        let name = format!("{} · {}", p.name, p.remote);
+        term.draw(|frame| {
+            frame.render_widget(
+                ratatui::widgets::Paragraph::new(format!(" {action} · {name} …")),
+                frame.area(),
+            )
+        })?;
+        let status = p.execute().unwrap_or_else(|reason| reason);
+        outcomes.push(format!("{name} · {status}"));
+    }
+    report(
+        term,
+        tr(
+            "Ergebnis · bei unklarem Ausgang Git-Stand prüfen",
+            "Results · check Git state if outcome is uncertain",
+        ),
+        &outcomes,
+        de,
+    )?;
+    Ok(outcomes)
 }

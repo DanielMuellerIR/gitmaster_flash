@@ -2,11 +2,9 @@
 
 [English](desktop.md) · [Deutsch](desktop.de.md) · [Übersicht](../README.de.md)
 
-Stand 2026-12-29. Ziel ist eine gemeinsame Desktop-App für macOS, Linux und
-Windows. Die grafische Übersicht wird der wichtigste Einstieg für die tägliche
-Arbeit. Die interaktive Terminalansicht, die Shell-Funktion und die skriptfähige
-CLI bleiben erhalten. Im Mittelpunkt stehen die schnelle Orientierung, leicht
-auffindbare Aktionen und die Prüfung mehrerer GitHub-Veröffentlichungen.
+Desktop und Terminal verwenden denselben Rust-Kern. Beide starten lokal
+und öffnen eine Netzwerkverbindung erst auf Anforderung. Die mitgelieferten
+Python-Module bleiben für den bisherigen SSH- und Skriptbetrieb verfügbar.
 
 ## Rust-Version starten
 
@@ -38,12 +36,47 @@ Farbschema bleiben lokal gespeichert. Die Paletten
 stehen in [theme.css](../desktop/theme.css). Das [Original-Icon](gitmaster-flash.png)
 liefert die Motive für die App- und Fenstericons.
 
+### Übersicht anpassen
+
+Ein einzelner Ordner lässt sich auch ins Fenster ziehen. **Aktionen** öffnet
+sich mit ⌘K, Strg+K, Leertaste oder per Rechtsklick auf ein Repo. Suche darin
+nach der gewünschten Wirkung. „Speichern“ findet **Änderungen & Commit**,
+„GitHub hochladen“ die ausstehenden Veröffentlichungen und „alle holen“
+die Abrufauswahl für den Ordner. Diese Suchbegriffe funktionieren auch
+im Terminal nach Drücken der Leertaste. **]** springt zum nächsten sichtbaren Repo mit
+Prüfbedarf. Die Fußzeile nennt die Zahl der ausgeblendeten offenen Repos.
+
+Das Reglersymbol neben der Aktualisierung öffnet **Ansicht anpassen**.
+Dort kannst du Spalten wählen, ihre Reihenfolge ändern, nach Dringlichkeit,
+Datum oder ausgehenden Commits sortieren und das erneute Einlesen beim
+Fensterwechsel einschalten. **Ausgehend** ist der größte gemessene Vorsprung
+gegenüber einem einzelnen Remote. Ziehe die Trennlinien oder fokussiere sie
+und verwende ← und →. Doppelklick stellt die Standardbreite wieder her.
+
+Fensterlage, Dichte, Spalten, Seitenbreiten und Darstellung bleiben lokal
+erhalten. Auswahl und Freigaben werden nicht gespeichert. Favoriten,
+Sortierung und Arbeitsansicht gehören zum gewählten Ordner. **Seit Start**
+vergleicht die aktuell vorhandenen Repos mit der ersten Messung des Ordners.
+Der Vergleich berücksichtigt Git-Zustände und Pfadlisten. Weitere Änderungen
+innerhalb einer bereits geänderten Datei sind so nicht erkennbar. ⌘J bzw.
+Strg+J öffnet das Sitzungsprotokoll.
+
 ### Dateien vergleichen und lokal committen
 
-Öffne **Änderungen & Commit** im Detailbereich, klicke auf einen Dateinamen
-oder drücke **C**. Links siehst du die Dateien im Arbeitsverzeichnis und
-die bereits für einen Commit vorgemerkten Fassungen. Eine Datei mit
-weiteren Bearbeitungen erscheint in beiden Gruppen.
+Öffne **Änderungen & Commit**, klicke im Detailbereich auf eine Datei oder
+drücke **C**. Der Vergleich ersetzt die Tabelle. Rechts stehen Arbeitsdateien
+und vorgemerkte Fassungen. Eine Datei mit späteren Änderungen steht in
+beiden Gruppen. Klicke rechts auf eine Zeile oder wechsle mit ↑ und ↓.
+Im Nachrichtentext bleiben die Pfeiltasten beim Schreiben verfügbar.
+Mit **Esc** oder **Übersicht** kommst du zur bisherigen Liste zurück.
+
+Die Leiste über dem Diff bezieht sich auf die aktuelle **Arbeitsdatei**.
+Zeige sie im Finder, Explorer oder Linux-Dateimanager oder öffne sie in
+Fastra bzw. VSCodium. Über die Regler rechts lassen sich beide Programme
+auswählen und zurücksetzen. Die Leertaste im Vergleich oder **Schnellansicht**
+wechselt zwischen Diff und Arbeitsdatei. Die Ansicht zeigt die ersten 512 KiB
+UTF-8-Text oder PNG, JPEG, GIF und WebP bis 8 MiB. Gelöschte Dateien und
+symbolische Links werden nicht extern geöffnet.
 
 1. Wähle eine Datei. **Gesamt** vergleicht den letzten Commit mit dem
    Arbeitsverzeichnis. **Vorgemerkt** zeigt den Stand für den Commit.
@@ -88,7 +121,19 @@ Spalten, `--table` mit der Tabelle. Im kompakten Modus erklärt die Zeile
 | `1`, `2`, `3` | Gesamt, vorgemerkt und nicht vorgemerkt vergleichen |
 | `h`, `l` | Im Vergleich nach links oder rechts scrollen |
 | `G`, `V` | Ausstehende GitHub-Repos zeigen, lokale Vorschau des gewählten Repos öffnen |
-| `N`, `Q` | Lokal neu einlesen, beenden |
+| `C` | Lokale Änderungen bearbeiten. ← und → wechseln Dateien, 1 bis 3 die Ebene |
+| `+`, `-` | Ganze Datei vormerken bzw. Vormerkung entfernen, Zeichen nach Prüfung wiederholen und Enter drücken |
+| Leertaste, `C` im Bearbeitungsmodus | Vorgemerkte Fassung auswählen, Nachricht eingeben und mit `commit` bestätigen |
+| `X`, `B` | GitHub-Repo markieren, alle Markierungen einschließlich ausgeblendeter prüfen |
+| `N`, `U`, `R` | Lokal neu einlesen, Remote wählen, alle geeigneten Ziele des Ordners prüfen |
+| `L`, `P` | Fast-Forward oder Push zum privaten Sync-Ziel prüfen |
+| Tab, `Q` | Protokoll öffnen, beenden |
+
+Die Leertaste in der Übersicht sucht Befehle mit kurzer Erklärung.
+Im Vergleich blättern Bild ↑ und Bild ↓ durch längere Änderungen.
+Für den optionalen Verzeichniswechsel `gmf-rs.zsh` laden und `gmfr` aufrufen.
+Enter wechselt dann beim Beenden ins gewählte Repo, **I** öffnet die Details.
+Die bestehende Funktion `gmf` bleibt erhalten.
 
 `--interactive` verlangt ein Terminal. `--list` oder eine Umleitung gibt
 eine Tabelle aus, `--list --compact` eine Spaltenliste. In der Tabelle stehen
@@ -116,8 +161,52 @@ Im Terminal zeigt `gmf-rs --github-preview .` alle ausstehenden Repos lokal.
 Mit `--json` liefert es `gmf.publication.v1`. Jeder Eintrag in `entries`
 enthält den Prüfgrund `reason` oder `null`, Ziel, Branch, gespeicherte und
 lokale Commit-ID sowie die ermittelten Commits und Pfade. `checked` ist
-offline immer `false`. Eine Sperre ergibt Exit-Code 1. Die Rust-CLI sendet
-nichts. Die Offline-Demo im Browser arbeitet weiterhin ohne Netzwerkzugriff.
+offline immer `false`. Eine Sperre ergibt Exit-Code 1.
+Im interaktiven Terminal markiert **X** einzelne Repos. **B** zeigt sämtliche
+Markierungen. Erst `fetch` und Enter prüfen die geeigneten Ziele online.
+Prüfe die zweite Liste einschließlich ausgelassener Ziele. `push` und Enter
+senden ausschließlich die erneut geprüften Branches. Esc bricht vorher ab.
+
+### Remote-Stände und privater Sync
+
+**N** liest nur lokal. **U** zeigt die Remotes des Repos. In der App öffnet
+auch der Pfeil am Remote dessen Vorschau. **R** umfasst den ganzen Ordner
+einschließlich ausgeblendeter Repos. In der App die gewünschten Ziele
+ankreuzen, im Terminal vor der Freigabe die gesamte Liste prüfen.
+Der Abruf aktualisiert nur vorhandene direkte Tracking-Branches. Der
+Arbeitsbaum bleibt dabei erhalten.
+
+**L** übernimmt den geprüften Stand des privaten Sync-Branches als
+Fast-Forward. **P** sendet ausgehende Commits an das konfigurierte private
+Ziel. Für beide Aktionen muss der Server oder SSH-Alias in
+`sync_remote_hosts` stehen. Der Remote-Name allein genügt nicht.
+Prüfe zuvor Commits und Pfade. Das Terminal erwartet `fetch`, `pull`
+oder `push` und Enter. Die Desktop-App zeigt einen Systemdialog.
+Ändert sich der Serverstand, zuerst mit **U** abrufen und neu prüfen.
+Bei unklarem Ausgang die tatsächlichen Git-Stände klären, bevor du
+einen weiteren Versuch startest.
+
+### Rechnervergleich
+
+Speichere unter **Rechnervergleich** eine vollständige JSON-Datei oder nutze
+`gmf-rs --json . > stand.json`. Im zweiten Ordner mit **Mit Datei vergleichen**
+öffnen oder `gmf-rs --against stand.json .` aufrufen. `--json` liefert
+`gmf.compare.v1`. Exit 0 bedeutet keine Hinweise, 1 meldet Befunde und 2
+steht für einen Fehler. Nur vollständige `gmf.local.v1`-Stände bis 32 MiB
+verwenden. Der Export enthält vertrauliche relative Namen und Git-Stände.
+
+Geprüft werden unter anderem Branch und HEAD, bekannte Remote-Zähler,
+angezeigte Branch-IDs und gemeinsam ausstehender Sync. Lokale Änderungen,
+Stashes, Submodule und Messfehler bleiben Hinweise. Remote-Adressen und
+Arbeitsdateiinhalte werden nicht verglichen. Für vollständige Zielidentitäten,
+das bisherige Schema 1 und SSH steht auf macOS und Linux mit Python und
+curses der bisherige Einstieg zur Verfügung. Am Ziel genügt Python mit Git.
+
+```sh
+gmf-rs --classic --json .
+gmf-rs --classic --diff example-host .
+gmf-rs --classic --compare hier.json dort.json --json
+```
 
 ### Skripte und Prüfungen
 
@@ -136,8 +225,11 @@ Git kann z. B. konfigurierte Dateifilter ausführen. Scan und Vorschau lesen
 lokal. Der Dateivergleich nutzt keine externen Diff- oder Textconv-Treiber.
 Der Vergleich nutzt gleichnamige lokale Tracking-Refs mit Standardzuordnung.
 Fehlende lokale Daten sagen nichts über die Erreichbarkeit des Servers aus.
-Vollständige Branch-Abdeckung, Worktree- und Submodulanalyse sowie der
-Rechnervergleich bleiben vorerst in Python. Unter Windows wird ein Git-Prozess
+Die Abdeckung verwendet direkte lokal bekannte Remote-Refs. Symbolische
+Refs zählen nicht als Beleg. Bei flachen Klonen kann das Ergebnis unbekannt
+bleiben. Details laden die letzten sechs Commits, bis zu 80 Stashes, die
+Worktrees und eingetragene Submodule. Die vollständige Topologieprüfung und
+die Stash-Aktionen bleiben in `--classic`. Unter Windows wird ein Git-Prozess
 direkt nach dem Start einem Job zugeordnet. Bereits vorher gestartete Kinder
 können sich einem Abbruch entziehen.
 
@@ -148,7 +240,10 @@ Die Rust-Version schreibt diese Datei nicht.
 
 **Prüfen.** `cargo test --locked` prüft den Scan und die CLI mit temporären
 Git-Repos. `cargo test --workspace --locked` und `cargo build --workspace --locked`
-beziehen Tauri ein. In einer grafischen Sitzung prüft
+beziehen Tauri ein. Auf macOS und Linux vergleicht
+`cargo test --locked -p gmf-cli --test scan classic_reference_matches_local_changes -- --ignored`
+mit Python und curses die beiden JSON-Ausgaben bei teilweise vorgemerkten
+Änderungen. In einer grafischen Sitzung prüft
 `cargo run --locked -p gitmaster-flash -- --smoke-test .` die eingebettete
 Oberfläche mit mindestens einem lesbaren Repo in einem unsichtbaren Fenster.
 Mit einem einzelnen geänderten Test-Repo wird zusätzlich der Dateivergleich
@@ -195,62 +290,8 @@ bleiben der laufenden Anwendung vorbehalten.
 
 **Die Vorschau führt keine Git-Aktion aus.** Alle Angaben zu Remotes beruhen
 auf lokal bekannten Daten. Ein ungeprüftes Ziel erhält keine Push-Freigabe.
-Die Oberfläche ist ein Entwurf. Die folgenden Punkte beschreiben die weitere
-Entwicklung, keine bereits ausgelieferte Desktop-Version.
-
-## Bedienung und Gestaltung
-
-- **Navigation.** Seitlich stehen Arbeitsansichten mit Trefferzahlen, Favoriten
-  und später eigene Gruppen. Die Ansichten dürfen sich überschneiden. Filter
-  für Pfad oder Branch sollen direkt beim Tippen wirken. Die heutige
-  CLI-Pfadsuche behält ihren Vertrag. Ausgeblendete offene Punkte kenntlich machen.
-- **Tabelle.** Ausgerichtete Spalten für Repo, Branch, lokalen Stand, Sync und
-  GitHub. Sortierung auch nach Dringlichkeit, letztem Commit und offenen Commits.
-  Konflikte und laufende Vorgänge vor gewöhnlichen Änderungen zeigen. Spalten
-  verschiebbar, ein- und ausblendbar machen. Auswahl bei Aktualisierungen am
-  tatsächlichen Repo halten und auf Wunsch zum nächsten offenen Punkt springen.
-- **Details.** Dateien, Stashes, Branches, letzter Commit, Remotes, Messalter,
-  Worktrees und Submodule. Unterschiede untereinander oder nebeneinander
-  anzeigen. Direkt in der Commit-Auswahl einen Diff öffnen und die Auswahl
-  erhalten. Zwischen Gesamtansicht, vorgemerkten und übrigen Änderungen wechseln.
-- **Aktionen.** Ein gemeinsamer Katalog liefert Namen, Suchbegriffe, Wirkung,
-  Voraussetzungen, Sperrgründe, Vorschau, Tastenkürzel und Bestätigung auf
-  Deutsch und Englisch. Ihn für Menüs, Kontextmenüs, Hinweise, Hilfe und beide
-  Befehlspaletten verwenden. Für unbekannte Begriffe die Folgen in einem Satz
-  erklären. Rein lesende, lokale und veröffentlichende Aktionen unterscheiden.
-- **Typografie.** Geist für Texte, Geist Mono für Branches, Commit-IDs, Diffs
-  und Befehle. Ausgangswerte sind 16–20 px für Titel, 13–14 px für Tabellen und
-  12–13 px für Zusatzinformationen. Zahlen bündig setzen. Zustand mit Text und
-  Symbol ausdrücken. Kontrast, Fokus, Zoom und Bedienungshilfen je Plattform prüfen.
-- **Platz.** Seitenbereiche einklappbar und in der Breite verstellbar machen.
-  Fensterlage, Spalten, Dichte und Ansichten lokal merken. Protokoll und lange
-  Vorgänge bei Bedarf unten öffnen. Ordner per Drag-and-drop hinzufügen.
-
-## GitHub und Sicherheit
-
-Die Arbeitsansicht `publish` bildet den Ausgangspunkt. GitHub-Dateistand,
-Commit-Historie und privater Sync bleiben unabhängig. Gleicher Inhalt bei
-anderer Historie ist möglich. Ausnahmen im Inhaltsvergleich müssen sichtbar
-bleiben. Ein Inhaltsvergleich belegt kein veröffentlichtes Release.
-
-1. Nur die gewünschten GitHub-Ziele aktualisieren. Vorher betroffene Repos
-   und Umfang nennen. Fehlende, mehrdeutige oder nicht prüfbare Ziele,
-   Änderungen und divergente Branches getrennt erklären.
-2. Je Repo die ausgehenden Commits und Dateien, das Ziel und den Branch
-   anzeigen. Wechselnde oder versteckte Auswahlen vor der Freigabe offenlegen.
-3. Ausschließlich die gezeigten und ausdrücklich bestätigten Einträge
-   verarbeiten. Unmittelbar vor jedem Push erneut abrufen und den geprüften
-   Zustand abgleichen. Bei Abweichung die Freigabe verwerfen. Keine neuen
-   Branches, Tags oder erzwungenen Historienänderungen.
-4. Erfolg, übersprungene Einträge, Fehler und unklaren Ausgang getrennt
-   zusammenfassen. Kein automatischer Wiederholungsversuch bei unklarem
-   Ergebnis. Eine Gruppe ist keine atomare Transaktion.
-
-Die [Git-Schutzregeln](security.de.md) gelten auch für Einzelaktionen,
-Pull, Stashes und Commits. Fremde Vormerkungen erhalten. Dateivorschauen
-starten keine externen Diff- oder Textconv-Treiber. Stapelaktionen für
-lokales Einlesen und gezielten Fetch getrennt anbieten. Releases und Tags
-sind ein möglicher späterer, eigener Prüfbereich.
+Die Demo enthält keine Systemaktionen. Der native Einstieg nutzt dieselben
+Schriften, Farben und Steuerelemente.
 
 ## Architektur und Umstieg
 
@@ -298,49 +339,23 @@ alternative Oberflächen für denselben Kern offen.
   vollständige Scans von 13,23–13,26 s auf 7,98–8,72 s bei identischen
   Branch-Abdeckungen und Restzählern. Die Zeiten sind keine Rust-Messung.
 
-### Terminal und Dokumentation
+### Abnahme und Verteilung
 
-Leertaste für Aktionen, `/` für Repos, `?` für Tastenhilfe. Direkte Kürzel und
-Enter für den Ordnerwechsel erhalten. Home, Ende und Seitenwechsel ergänzen.
-Die Fußzeile auf Navigation und passende Aktionen kürzen. Namen in der Mitte
-kürzen, damit Treffer und Fortschritt sichtbar bleiben. Kompaktansicht nach
-Platz und Repo-Anzahl wählen. Das Protokoll klein halten und mit Tab öffnen.
-Keinen Fokus in unsichtbaren Bereichen erlauben. Fehler sichtbar halten.
-Listenbreiten und Statusmarken einmal pro Änderung berechnen. Große Diffs erst
-bei geänderter Breite oder geändertem Inhalt erneut umbrechen.
+- Rust-Tests und die echten Einstiegspunkte mit Sonderzeichen, Teilvormerkungen,
+  abweichenden Branch-Ständen und lokalen Bare-Repos prüfen. Die Tests
+  kontaktieren kein öffentliches Ziel. Für einen echten GitHub-Test bleibt
+  ein eigens freigegebenes Testprojekt erforderlich.
+- Im eingebetteten Fenster Ordnerwahl, Tastatur, Zoom, Fokus, Schnellansicht,
+  Systemdialoge und externes Öffnen auf jedem Zielsystem prüfen. Unter Windows
+  x64 und ARM64 sowie Linux x64 und macOS auf Apple Silicon testen.
+- Mit `cargo build --release --workspace --locked` entstehen beide Programme.
+  Mit der Tauri-CLI über `cargo tauri build` die plattformeigenen Pakete
+  erzeugen. Vor einer Verteilung Signatur, Installation, Update und Entfernung
+  prüfen. Für macOS zusätzlich Notarisierung und Gatekeeper testen.
+  Portable Entwicklungsbuilds sind keine signierten Releases.
+- Die Python-Version bleibt für vorhandene Skripte, SSH und Aktionen
+  verfügbar, die noch nicht vollständig in Rust übertragen sind. Der
+  [Oberflächenleitfaden](interface.de.md) erklärt deren Tastaturbedienung.
 
-In beiden Sprachen den Einstieg mit kurzen Arbeitsabläufen, Symbollegende und
-den wichtigsten Tasten vereinfachen. Die vollständige Tabelle in den
-Oberflächenleitfaden übernehmen. Pfeiltasten je Layout, die Tasten 1/2/3 für
-Diff-Ebenen sowie N, U und R nebeneinander erklären. Technische Details im
-Sicherheitsleitfaden pflegen.
-
-### Reihenfolge und Abnahme
-
-Der gemeinsame Scan, Kompaktansicht, Dateivergleich, lokale Commits und der erste
-GitHub-Ablauf in der Desktop-App sind umgesetzt. Die automatisierten
-Übertragungstests verwenden lokale Testziele. Noch ausstehend sind unter
-anderem die Prüfung mit einem echten GitHub-Testprojekt und die weiteren
-Git-Aktionen im Terminal. Die folgenden Punkte bleiben der Maßstab für
-den vollständigen Umstieg.
-
-1. Python-Verhalten, [JSON](json-format.de.md), Exit-Codes, Pfadidentität und
-   Sicherheitsfälle als sprachunabhängige Vergleichstests sichern.
-2. Auf allen drei Systemen den ersten Rust-Scan gleichzeitig über CLI und
-   Desktop-Tabelle prüfen. Lokales Test-Remote, Pfade mit Sonderzeichen,
-   Diff, Auswahl nach erneutem Scan und Abbruch einbeziehen.
-3. Vollständige Analyse, progressive Ergebnisse, Inspektor, Aktionen und
-   Rechnervergleich gemeinsam ausbauen. Auch Unterschiede seit dem Start
-   sichtbar machen. Große Tabellen nur im sichtbaren Bereich zeichnen.
-4. Schreibende Aktionen erst nach Referenzvergleich übernehmen. Im lokalen
-   Test muss eine Änderung nach der Vorschau den Push verhindern. Bei
-   unverändertem Stand darf nur der geprüfte Branch übertragen werden.
-5. Interaktive Terminaloberfläche migrieren. SSH ohne zusätzliche Installation
-   auf dem Ziel sowie bestehende Konfiguration und Shell-Funktionen bewahren.
-6. Installationspakete, Signaturen, Updates und Bedienung auf macOS, Linux und
-   Windows prüfen. Zielarchitekturen sind zunächst Apple Silicon, Linux x64
-   und Windows x64/ARM64. Intel-Macs und Linux ARM64 nach Bedarf prüfen.
-
-Optionale Ergänzungen sind eine Menüleistenanzeige, eigene Gruppen,
-kontrastreiche Farbschemata sowie die Prüfung von Releases. Die Terminalversion
-bleibt während der Entwicklung nutzbar.
+Optionale Erweiterungen sind eigene Gruppen, Menüleistenintegration,
+zusätzliche Kontrastpaletten und die Prüfung von Releases oder Tags.

@@ -1,6 +1,6 @@
 //! Netzwerkkommandos laufen im eigenen Bare-Repo. Nur die Objektdatenbank
 //! der Arbeitskopie ist als lesbare Alternative eingebunden.
-use super::{Config, Git, Result, Ticket};
+use super::{Config, Git, Purpose, Result, Ticket};
 use crate::git::{Transport, WriteTarget};
 use std::fs;
 use std::sync::atomic::AtomicBool;
@@ -11,6 +11,7 @@ struct Session<'a> {
     helper: String,
     protocol: &'static str,
     url: String,
+    objects: Option<std::path::PathBuf>,
     config: Config,
 }
 
@@ -27,6 +28,7 @@ impl<'a> Session<'a> {
             helper: String::new(),
             protocol: "",
             url: ticket.destination.url.clone(),
+            objects: None,
             config,
         };
         let format = match ticket.head.len() {
@@ -38,6 +40,11 @@ impl<'a> Session<'a> {
             .execute(&["init", "--bare", "--quiet", "--template=", format])
             .map_err(|_| "scratch")?;
         let objects = ticket.path.join(".git/objects");
+        // Beim expliziten Fetch die Objektdateien sofort im Ziel ablegen.
+        // Der isolierte Git-Prozess sieht keine Schreibrechte für dessen Refs.
+        if ticket.purpose == Purpose::Fetch {
+            session.objects = Some(objects.clone());
+        }
         #[cfg(unix)]
         let objects = objects.as_os_str().as_encoded_bytes();
         #[cfg(windows)]
@@ -53,7 +60,9 @@ impl<'a> Session<'a> {
         }
         let info = session.work.path().join("objects/info");
         fs::create_dir_all(&info).map_err(|_| "scratch")?;
-        fs::write(info.join("alternates"), objects).map_err(|_| "scratch")?;
+        if session.objects.is_none() {
+            fs::write(info.join("alternates"), objects).map_err(|_| "scratch")?;
+        }
 
         #[cfg(test)]
         if let Some(test_repo) = &ticket.test_remote {
@@ -65,7 +74,7 @@ impl<'a> Session<'a> {
         }
         #[cfg(not(test))]
         {
-            if session.url.starts_with("https://github.com/") {
+            if session.url.starts_with("https://") {
                 session.protocol = "https";
                 session.helper = session.credential_helper();
             } else {
@@ -91,7 +100,7 @@ impl<'a> Session<'a> {
                 "--includes",
                 "--get-urlmatch",
                 "credential.helper",
-                "https://github.com/",
+                &self.url,
             ]) {
                 return match result.trim_ascii() {
                     b"osxkeychain" | b"manager" | b"manager-core" | b"wincred" | b"libsecret"
@@ -118,11 +127,16 @@ impl<'a> Session<'a> {
                 protocol: self.protocol,
                 helper: &self.helper,
                 hooks: &hooks,
+                objects: self.objects.as_deref(),
             }),
         )
     }
 
-    fn fetch(&self, ticket: &Ticket) -> Result<()> {
+    fn read_tip(&self, ticket: &Ticket) -> Result<String> {
+        // Ohne eigene Refs könnte Git beim Abruf trotz der verfügbaren
+        // Objektdatenbank die gesamte Historie nochmals herunterladen.
+        self.execute(&["update-ref", "refs/gmf/base", &ticket.destination.base])?;
+        self.execute(&["update-ref", "refs/gmf/head", &ticket.head])?;
         let spec = format!("{}:refs/gmf/current", ticket.reference());
         self.execute(&[
             "fetch",
@@ -140,7 +154,14 @@ impl<'a> Session<'a> {
         let remote = self
             .execute(&["rev-parse", "--verify", "refs/gmf/current"])
             .map_err(|_| "fetch")?;
-        if remote.trim_ascii() != ticket.destination.base.as_bytes() {
+        let oid = std::str::from_utf8(remote.trim_ascii()).map_err(|_| "fetch")?;
+        if !crate::status::oid(oid) {
+            return Err("fetch");
+        }
+        Ok(oid.to_owned())
+    }
+    fn fetch(&self, ticket: &Ticket) -> Result<()> {
+        if self.read_tip(ticket)? != ticket.destination.base {
             return Err("changed");
         }
         // Die Lease alleine würde auch eine Umschreibung der Historie erlauben.
@@ -193,13 +214,13 @@ pub(super) fn publish(ticket: &Ticket) -> Result<&'static str> {
 
     // Nach belegtem Erfolg nur den unveränderten direkten Tracking-Ref nachziehen.
     // Eine fehlgeschlagene Nachführung ist kein Anlass, erneut zu pushen.
-    if update_tracking(ticket, &session).is_err() {
+    if update_tracking(ticket, &session, &ticket.head).is_err() {
         return Ok("sentStale");
     }
     Ok("sent")
 }
 
-fn update_tracking(ticket: &Ticket, session: &Session) -> Result<()> {
+fn update_tracking(ticket: &Ticket, session: &Session, tip: &str) -> Result<()> {
     let git = Git {
         path: &ticket.path,
         config: &session.config,
@@ -211,6 +232,7 @@ fn update_tracking(ticket: &Ticket, session: &Session) -> Result<()> {
         protocol: "",
         helper: "",
         hooks: &hooks,
+        objects: None,
     };
     let update = |new: &str, old: &str| {
         git.run_git_logged(
@@ -223,10 +245,129 @@ fn update_tracking(ticket: &Ticket, session: &Session) -> Result<()> {
     if crate::refs::settings(&git).as_ref() != Ok(&before) {
         return Err("changed");
     }
-    update(&ticket.head, &ticket.destination.base)?;
+    update(tip, &ticket.destination.base)?;
     if crate::refs::settings(&git).as_ref() != Ok(&before) {
-        let _ = update(&ticket.destination.base, &ticket.head);
+        let _ = update(&ticket.destination.base, tip);
         return Err("changed");
     }
     Ok(())
+}
+
+pub(super) fn refresh(ticket: &Ticket) -> Result<&'static str> {
+    let flag = AtomicBool::new(false);
+    let session = Session::open(ticket, Config::load()?, &flag)?;
+    let next = session.read_tip(ticket)?;
+    ticket.validate(&Config::load()?)?;
+    if next == ticket.destination.base {
+        return Ok("current");
+    }
+    // Eine umgeschriebene entfernte Historie nicht still übernehmen.
+    session
+        .execute(&[
+            "merge-base",
+            "--is-ancestor",
+            &ticket.destination.base,
+            &next,
+        ])
+        .map_err(|_| "behind")?;
+    update_tracking(ticket, &session, &next).map_err(|_| "uncertain")?;
+    Ok("fetched")
+}
+
+pub(super) fn pull(ticket: &Ticket) -> Result<&'static str> {
+    let flag = AtomicBool::new(false);
+    let session = Session::open(ticket, Config::load()?, &flag)?;
+    if session.read_tip(ticket)? != ticket.destination.base {
+        return Err("changed");
+    }
+    let cfg = Config::load()?;
+    let git = Git {
+        path: &ticket.path,
+        config: &cfg,
+        cancelled: &flag,
+    };
+    // Den aktuellen Branch gegen Wechsel sperren. read-tree führt nur
+    // den Zwei-Baum-Abgleich für den bereits geprüften Fast-Forward aus.
+    // Es folgt keinem HEAD und schützt kollidierende unversionierte Dateien.
+    let hooks = session.work.path().join("disabled");
+    let option = format!("core.hooksPath={}", hooks.to_str().ok_or("unsupported")?);
+    let lock = ticket.path.join(".git/HEAD.lock");
+    let guard = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&lock)
+        .map_err(|_| "locked")?;
+    let local = |args: &[&str]| {
+        git.run_git_logged(
+            args,
+            WriteTarget::Local {
+                index: None,
+                input: &[],
+            },
+        )
+    };
+    let checkout: Result<()> = (|| {
+        ticket.validate(&cfg)?;
+        git.run_git(&[
+            "merge-base",
+            "--is-ancestor",
+            &ticket.head,
+            &ticket.destination.base,
+        ])
+        .map_err(|_| "changed")?;
+        local(&[
+            "-c",
+            &option,
+            "-c",
+            "submodule.recurse=false",
+            "read-tree",
+            "-u",
+            "-m",
+            &ticket.head,
+            &ticket.destination.base,
+        ])
+        .map_err(|_| "uncertain")?;
+        git.run_git(&[
+            "diff-index",
+            "--quiet",
+            "--cached",
+            "--no-ext-diff",
+            "--no-textconv",
+            &ticket.destination.base,
+            "--",
+        ])
+        .map_err(|_| "uncertain")?;
+        Ok(())
+    })();
+    drop(guard);
+    fs::remove_file(lock).map_err(|_| "uncertain")?;
+    checkout?;
+    // Git benötigt HEAD.lock für das Reflog. Auch während dieser Übergabe
+    // niemals einen inzwischen ausgecheckten anderen Branch bewegen.
+    local(&[
+        "-c",
+        &option,
+        "update-ref",
+        "--no-deref",
+        "-m",
+        "pull: fast-forward",
+        &ticket.reference(),
+        &ticket.destination.base,
+        &ticket.head,
+    ])
+    .map_err(|_| "uncertain")?;
+    if git
+        .run_git(&["symbolic-ref", "-q", "HEAD"])
+        .map_err(|_| "uncertain")?
+        .trim_ascii()
+        != ticket.reference().as_bytes()
+        || git
+            .run_git(&["rev-parse", "HEAD"])
+            .map_err(|_| "uncertain")?
+            .trim_ascii()
+            != ticket.destination.base.as_bytes()
+    {
+        return Err("uncertain");
+    }
+    Ok("pulled")
 }

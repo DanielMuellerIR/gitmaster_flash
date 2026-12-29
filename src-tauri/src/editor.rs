@@ -12,8 +12,9 @@ static SERIAL: AtomicU64 = AtomicU64::new(1);
 
 pub(super) struct Session {
     id: u64,
-    changes: Arc<Changes>,
+    pub(super) changes: Arc<Changes>,
     request: u64,
+    sequence: u64,
     preview: Option<(usize, Preview)>,
 }
 
@@ -25,12 +26,17 @@ impl Workspace {
             id,
             changes: Arc::new(data),
             request: 0,
+            sequence: 0,
             preview: None,
         });
         Ok((id, view))
     }
 
-    fn edit<T>(&self, id: u64, work: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
+    pub(super) fn edit<T>(
+        &self,
+        id: u64,
+        work: impl FnOnce(&mut Session) -> Result<T>,
+    ) -> Result<T> {
         let mut current = self.editor.lock().unwrap();
         work(current.as_mut().filter(|s| s.id == id).ok_or("selection")?)
     }
@@ -65,9 +71,16 @@ pub(super) async fn change_diff(
     id: u64,
     file: usize,
     layer: String,
+    sequence: u64,
 ) -> Result<Response> {
     let request = SERIAL.fetch_add(1, Ordering::Relaxed);
     let data = state.edit(id, |s| {
+        // Auch umgekehrt zugestellte IPC-Anfragen dürfen die neuere
+        // Vorschau und ihre Freigabe nicht wieder überschreiben.
+        if sequence <= s.sequence {
+            return Err("selection");
+        }
+        s.sequence = sequence;
         s.request = request;
         s.preview = None;
         Ok(s.changes.clone())
@@ -85,7 +98,7 @@ pub(super) async fn change_diff(
     })
 }
 
-async fn confirm(title: &str, text: String) -> bool {
+pub(super) async fn confirm(title: &str, text: String) -> bool {
     AsyncMessageDialog::new()
         .set_title(title)
         .set_description(text)

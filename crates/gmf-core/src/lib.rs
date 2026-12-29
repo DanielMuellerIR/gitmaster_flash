@@ -1,7 +1,9 @@
-//! Lokaler Scan für Desktop und CLI. Netzwerk und Änderungen sind auf die
-//! ausdrücklich angeforderte GitHub-Prüfung und Freigabe beschränkt.
+//! Gemeinsamer lokaler Scan für Desktop und CLI. Git-Aktionen und
+//! Netzwerkzugriffe laufen nur auf ausdrückliche Anforderung.
 pub mod changes;
+pub mod details;
 mod git;
+pub mod inventory;
 pub mod publication;
 mod refs;
 mod status;
@@ -50,6 +52,14 @@ impl Default for Config {
 
 impl Config {
     pub fn load() -> Result<Self, &'static str> {
+        // Die Git-Fixtures der Unit-Tests dürfen keine privaten Zielregeln
+        // übernehmen. Die Einstiegstests prüfen das Laden mit eigenem HOME.
+        if cfg!(test) {
+            return Ok(Self {
+                sync_remote_hosts: vec!["example.org".into()],
+                ..Self::default()
+            });
+        }
         let home = std::env::home_dir().ok_or("config")?;
         match fs::read(home.join(".config/gitmaster_flash/config.json")) {
             Ok(raw) => serde_json::from_slice(&raw).map_err(|_| "config"),
@@ -79,6 +89,8 @@ pub struct Repo {
     pub review: bool,
     pub files: Vec<(char, String)>,
     pub branches: Vec<(String, String, String, &'static str)>,
+    pub other_branches: usize,
+    pub uncovered_commits: BTreeMap<String, usize>,
     pub remotes: Vec<Remote>,
     #[serde(skip)]
     path: PathBuf,
@@ -91,6 +103,11 @@ pub struct Repo {
 }
 
 impl Repo {
+    /// Nur der Shell-Wrapper benötigt zum Verzeichniswechsel den Originalpfad.
+    pub fn directory(&self) -> &Path {
+        &self.path
+    }
+
     pub fn changed(&self) -> bool {
         self.modified + self.deleted + self.untracked + self.conflicts + self.modules + self.stashes
             > 0
@@ -98,8 +115,10 @@ impl Repo {
     }
 }
 
-#[derive(Default, Serialize, Clone)]
+#[derive(Default, Serialize, Deserialize, Clone)]
 pub struct Remote {
+    #[serde(skip)]
+    destination: Option<publication::Destination>,
     pub name: String,
     pub sync: bool,
     pub public: bool,
@@ -289,6 +308,7 @@ pub fn scan_with_cancel(
             });
         repo.review = repo.access
             || repo.publish
+            || repo.other_branches > 0
             || repo.changed()
             || !repo.named_branch
             || !repo

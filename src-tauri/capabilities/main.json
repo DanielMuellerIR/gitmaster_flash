@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "Lokales Hauptfenster bewegen und das Ablegen von Projektordnern erkennen.",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize"]
+}
