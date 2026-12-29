@@ -1,6 +1,8 @@
 use clap::{Parser, ValueEnum};
 use gmf_core::{Config, Remote, Repo};
 use std::io::{self, IsTerminal, Write};
+mod compact;
+mod publication;
 mod terminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -40,6 +42,15 @@ struct Args {
     /// Interactive view (default in a terminal) / Interaktive Ansicht im Terminal
     #[arg(long, short='i', conflicts_with_all=["list","json"])]
     interactive: bool,
+    /// Multi-column overview / Kompakte Spaltenansicht
+    #[arg(long, short='m', conflicts_with_all=["table","json"])]
+    compact: bool,
+    /// One row per repository / Ein Repo pro Zeile
+    #[arg(long, conflicts_with = "json")]
+    table: bool,
+    /// Local GitHub preview, never sends / Lokale GitHub-Vorschau ohne Versand
+    #[arg(long,conflicts_with_all=["interactive","table","compact"])]
+    github_preview: bool,
     /// Filter by relative path / Nach relativem Pfad filtern
     #[arg(long, default_value = "")]
     filter: String,
@@ -111,22 +122,33 @@ fn state(repo: &Repo, de: bool) -> String {
 }
 
 fn run(args: Args, de: bool, out: &mut impl Write) -> Result<bool, &'static str> {
-    let mut data = gmf_core::scan(&args.root, &Config::load()?, |_| {})?;
+    let config = Config::load()?;
+    let mut data = gmf_core::scan(&args.root, &config, |_| {})?;
     let tty = io::stdin().is_terminal() && io::stdout().is_terminal();
     if args.interactive && !tty {
         return Err("terminal");
     }
-    if tty && !args.list && !args.json {
-        return terminal::run(args, data, de)
+    if tty && !args.list && !args.json && !args.github_preview {
+        let compact = args.compact || (!args.table && data.repos.len() > config.compact_from);
+        return terminal::run(args, data, de, compact)
             .map(|_| false)
             .map_err(|_| "terminal");
     }
     let needle = args.filter.to_lowercase();
     data.repos
         .retain(|r| matches_view(r, args.view) && r.name.to_lowercase().contains(&needle));
-    if args.json {
+    if args.github_preview {
+        return publication::print(&data, de, args.json, out);
+    } else if args.json {
         serde_json::to_writer(&mut *out, &data).map_err(|_| "output")?;
         writeln!(out).map_err(|_| "output")?;
+    } else if args.compact {
+        let width = if tty {
+            crossterm::terminal::size().map_or(80, |size| usize::from(size.0))
+        } else {
+            80
+        };
+        compact::print(&data.repos, width, out).map_err(|_| "output")?;
     } else {
         let local = if de { "Lokal" } else { "Local" };
         let mut rows = vec![[

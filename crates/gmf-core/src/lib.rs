@@ -1,5 +1,7 @@
-//! Lokaler Lesemodus für Desktop und CLI. Keine Shell, keine Übertragungen.
+//! Lokaler Scan für Desktop und CLI. Netzwerk und Änderungen sind auf die
+//! ausdrücklich angeforderte GitHub-Prüfung und Freigabe beschränkt.
 mod git;
+pub mod publication;
 mod refs;
 mod status;
 
@@ -14,6 +16,7 @@ use std::time::{Instant, SystemTime};
 #[derive(Deserialize)]
 #[serde(default)]
 pub struct Config {
+    pub compact_from: usize,
     pub skip_dirs: Vec<String>,
     pub sync_remote_names: Vec<String>,
     pub sync_remote_hosts: Vec<String>,
@@ -24,6 +27,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            compact_from: 20,
             skip_dirs: [
                 "node_modules",
                 "Library",
@@ -77,6 +81,8 @@ pub struct Repo {
     pub remotes: Vec<Remote>,
     #[serde(skip)]
     path: PathBuf,
+    #[serde(skip)]
+    destination: Option<publication::Destination>,
     #[serde(skip)]
     raw_files: Vec<Vec<u8>>,
 }

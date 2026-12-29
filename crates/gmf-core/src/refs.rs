@@ -33,15 +33,15 @@ fn endpoint(raw: &str) -> (String, String) {
         .unwrap_or("")
         .trim_end_matches('.')
         .to_ascii_lowercase();
-    let path = url
-        .path()
-        .trim_matches('/')
-        .trim_end_matches(".git")
+    let path = url.path().trim_matches('/');
+    let path = path
+        .strip_suffix(".git")
+        .unwrap_or(path)
         .to_ascii_lowercase();
     (host, path)
 }
 
-fn settings(git: &Git) -> Result<Vec<u8>, ()> {
+pub(crate) fn settings(git: &Git) -> Result<Vec<u8>, ()> {
     let (code, output) = git.run(&["config", "--null", "--get-regexp", r"^(remote\..*\.(url|pushurl|fetch|mirror|uploadpack|receivepack)|url\..*\.(insteadof|pushinsteadof))$"])?;
     match code {
         0 | 1 => Ok(output),
@@ -158,7 +158,10 @@ pub fn inspect(git: &Git, repo: &mut Repo) -> Result<(), ()> {
             || target.fetch.len() != 1
             || (!target.push.is_empty() && target.push != target.fetch)
             || target.specs.len() != 1
-            || target.specs[0].trim_start_matches('+') != spec
+            || target.specs[0]
+                .strip_prefix('+')
+                .unwrap_or(&target.specs[0])
+                != spec
         {
             r.error = true;
         } else if repo.named_branch {
@@ -171,6 +174,15 @@ pub fn inspect(git: &Git, repo: &mut Repo) -> Result<(), ()> {
                     let mut measured = r.clone();
                     if compare(git, &repo.oid, id, &key, &mut measured).is_ok() {
                         measured.checked = true;
+                        if public {
+                            repo.destination = super::publication::Destination::parse(
+                                &target.fetch[0],
+                                name,
+                                id,
+                                &target.specs[0],
+                                !target.push.is_empty(),
+                            );
+                        }
                         r = measured;
                     } else {
                         r.error = true;

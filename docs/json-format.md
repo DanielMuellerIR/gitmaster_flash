@@ -2,6 +2,11 @@
 
 [English](json-format.md) · [Deutsch](json-format.de.md)
 
+This guide covers the Python version. The [Rust CLI](desktop.md) identifies
+its local output using `format`. `gmf-rs --json` returns `gmf.local.v1` and
+`gmf-rs --github-preview --json` returns `gmf.publication.v1`. The Python
+machine comparison cannot use these formats as input.
+
 `schema_version` describes the JSON contract. `version` identifies the program
 that measured the repositories. Adding optional fields does not change schema 1;
 a future incompatible schema is rejected. Older object snapshots containing

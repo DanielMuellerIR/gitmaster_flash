@@ -4,6 +4,45 @@
 
 Fetch, Pull und Push verwenden geprüfte Ziele und eindeutige Refs. Die Schutzregeln gelten für Aktionen aus Gitmaster Flash.
 
+## Rust-Version
+
+[Desktop-App und Rust-CLI](desktop.de.md) lesen beim Start und in der
+Vorschau ausschließlich lokale Git-Daten. Nur die Desktop-App bietet die
+getrennten Schritte zum Abruf bei GitHub und zur Veröffentlichung an.
+Die weiteren Kapitel beschreiben die Python-Version.
+
+- Die aktuelle Arbeitskopie braucht einen sauberen, benannten Branch und
+  genau ein eindeutiges GitHub-Ziel. Unterstützt sind Standardzuordnungen
+  und gleichlautende Fetch- und Push-Adressen in den Formen
+  `https://github.com/owner/repo.git`, `git@github.com:owner/repo.git` oder
+  `ssh://git@github.com/owner/repo.git`. Die Endung `.git` ist optional.
+  Der gleichnamige Zielbranch muss bereits lokal als Tracking-Ref vorliegen.
+- Verknüpfte Arbeitskopien, Teilklone, Submodule, erkannte Git-LFS-Verweise
+  und abweichende Transportkonfigurationen können die Übertragung sperren.
+  Die Prüfung berücksichtigt auch eine separate `config.worktree`.
+  Berührt die ausgehende Historie einen unter `publication_excludes`
+  ausgeschlossenen Pfad, bleibt das Repo gesperrt. Prüfe vor dem Senden
+  die Inhalte selbst. Die Liste der Commits und Pfade ersetzt keine Prüfung
+  auf vertrauliche Daten.
+- Der Abruf nutzt ein temporäres Bare-Repo mit Zugriff auf lokale Git-Objekte.
+  Die App übernimmt keine Git-Hooks oder URL-Umschreibungen. SSH verlangt
+  einen bekannten Hostschlüssel und eine Anmeldung ohne Rückfrage. Für
+  HTTPS übernimmt die App aus der globalen oder systemweiten Konfiguration
+  nur die Helfernamen `osxkeychain`, `manager`, `manager-core`, `wincred`,
+  `libsecret`, `cache` und `store` ohne weitere Argumente.
+- Der abgerufene Branch muss mit dem gespeicherten Stand übereinstimmen.
+  Bei einer Abweichung zuerst außerhalb der Rust-App abrufen, den Verlauf
+  prüfen und mit `N` neu einlesen. Nur die ausdrücklich gewählten, geprüften
+  Einträge kommen in die einmalige Systemabfrage. Unmittelbar vor jedem
+  Push prüft die App nochmals den Zielbranch und die lokale Arbeitskopie.
+  Währenddessen keine parallelen Änderungen vornehmen.
+- Der Push sendet die feste Commit-ID an genau einen Branch. Ein
+  Vorfahrentest sichert Fast-Forward, die zusätzliche Lease bindet den Push
+  an die erwartete Ziel-ID. Tags und neue Branches werden nicht übertragen.
+  Nach Erfolg kann die Nachführung des lokalen Tracking-Refs scheitern.
+  Dann genügt ein Abruf. Bei unklarem Ausgang vor einem neuen Versuch den
+  Serverstand klären. Die App wiederholt den Push nicht automatisch.
+
 ## Fetch und Scan-Zustand
 
 Der erste Scan liest den lokalen Zustand und die Remote-Tracking-Refs.

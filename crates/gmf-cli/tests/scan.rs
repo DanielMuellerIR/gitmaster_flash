@@ -150,6 +150,21 @@ fn local_remote_content_history_and_filters() {
     assert_eq!(row["remotes"][1]["different"], true);
     assert_eq!(row["remotes"][1]["ahead"], 2);
     assert_eq!(row["publish"], true);
+    let preview = f.run(&f.root, &["--github-preview", "--json"], 0);
+    let view: Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert_eq!(view["format"], "gmf.publication.v1");
+    let entry = &view["entries"][0];
+    assert_eq!(entry["project"], "owner/project");
+    assert_eq!(entry["commits"].as_array().unwrap().len(), 2);
+    assert_eq!(entry["files"][0], "first file");
+    assert_eq!(entry["checked"], false);
+    assert!(entry["reason"].is_null());
+    assert!(!view.to_string().contains("git@github.com"));
+    let compact = f.run(&f.root, &["--list", "--compact"], 0);
+    let line = String::from_utf8(compact.stdout).unwrap();
+    assert!(line.contains("group/project one") && !line.contains("Repository"));
+    f.run(&f.root, &["--table", "-m"], 2);
+    f.run(&f.root, &["--json", "--compact"], 2);
     let list = f.run(
         &f.root,
         &[

@@ -6,11 +6,15 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager, State, ipc::Channel};
+mod publish;
 
+#[derive(Default)]
 struct Workspace {
     root: Mutex<Option<PathBuf>>,
     last: Mutex<Option<Arc<Snapshot>>>,
-    cancelled: AtomicBool,
+    cancelled: Arc<AtomicBool>,
+    busy: AtomicBool,
+    pending: Mutex<Option<publish::Pending>>,
     smoke: bool,
 }
 
@@ -27,6 +31,8 @@ async fn scan(
     choose: bool,
     progress: Channel<Snapshot>,
 ) -> Result<Option<Snapshot>, &'static str> {
+    let workspace = app.state::<Workspace>();
+    let _operation = workspace.begin()?;
     let candidate = if choose {
         let Some(folder) = rfd::AsyncFileDialog::new().pick_folder().await else {
             return Ok(None);
@@ -35,6 +41,7 @@ async fn scan(
     } else {
         None
     };
+    let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Workspace>();
         let mut current = state.root.try_lock().map_err(|_| "busy")?;
@@ -47,6 +54,7 @@ async fn scan(
         if candidate.is_some() {
             *current = candidate;
         }
+        *state.pending.lock().unwrap() = None;
         *state.last.lock().unwrap() = Some(Arc::new(data.clone()));
         Ok(Some(data))
     })
@@ -97,9 +105,8 @@ fn main() {
     tauri::Builder::default()
         .manage(Workspace {
             root: Mutex::new(root),
-            last: Mutex::new(None),
-            cancelled: AtomicBool::new(false),
             smoke,
+            ..Workspace::default()
         })
         .setup(move |app| {
             if smoke {
@@ -120,6 +127,9 @@ fn main() {
             scan,
             cancel_scan,
             file_diff,
+            publish::preview_publication,
+            publish::check_publication,
+            publish::confirm_publication,
             finish_smoke
         ])
         .run(tauri::generate_context!())

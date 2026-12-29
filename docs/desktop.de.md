@@ -14,6 +14,8 @@ Die Tauri-App und `gmf-rs` verwenden den gemeinsamen Scanner aus
 [`gmf-core`](../crates/gmf-core/src/lib.rs). Beide laufen unabhängig von
 Python. Für die Entwicklung braucht man Git, Rust mit Cargo und für das
 Fenster zusätzlich die [Tauri-Systempakete](https://v2.tauri.app/start/prerequisites/).
+Unter Linux benötigt der Bestätigungsdialog zum Veröffentlichen `zenity`.
+Kann die App den Dialog nicht öffnen, sendet sie nichts.
 Die Oberfläche lädt alle Ressourcen lokal. Es gibt keinen Node-Buildschritt.
 
 Im Projektverzeichnis ausführen und `.` bei Bedarf durch den Projektordner ersetzen.
@@ -38,14 +40,47 @@ Zeilen. Sprache und Farbschema bleiben lokal gespeichert. Die Paletten
 stehen in [theme.css](../desktop/theme.css). Das [Original-Icon](gitmaster-flash.png)
 liefert die Motive für die App- und Fenstericons.
 
-**Terminal.** Bei interaktiver Ein- und Ausgabe öffnet sich die Ratatui-Ansicht.
-Mit ↑ und ↓ ein Repo auswählen, mit Enter die Details anzeigen, mit Esc
-zurückgehen. Leertaste oder `?` öffnet die Aktionssuche. „Stash“ oder
-„GitHub“ eintippen und mit Enter bestätigen. `/` filtert nach Repo oder Branch.
-`Q` beendet die Ansicht. `--interactive` verlangt ein Terminal. `--list` oder
-eine Umleitung gibt eine Tabelle aus. M, D, U und C stehen für geändert,
-gelöscht, unversioniert und Konflikt. Ein Ausrufezeichen kennzeichnet eine
-unvollständige Prüfung. Die Pfeile zählen ausgehende und eingehende Commits.
+**Terminal.** Ab 21 Repos erscheint automatisch die Kompaktansicht.
+`compact_from` legt fest, bis zu welcher Anzahl die Tabelle startet.
+Mit **M** jederzeit wechseln. `-m` oder `--compact` startet direkt mit
+Spalten, `--table` mit der Tabelle. Im kompakten Modus erklärt die Zeile
+über der Fußleiste das gewählte Repo. **?** zeigt die Legende.
+
+| Taste | Funktion |
+|---|---|
+| ↑ ↓, ← → | Repo wählen, im kompakten Modus die Spalte wechseln |
+| Bild ↑ ↓, Pos1, Ende | Blättern, zum ersten oder letzten Repo springen |
+| Enter, Esc | Details öffnen, zurückgehen oder Filter aufheben |
+| Leertaste, `/` | Aktion mit Erklärung suchen, nach Repo oder Branch filtern |
+| `G`, `V` | Ausstehende GitHub-Repos zeigen, lokale Vorschau des gewählten Repos öffnen |
+| `N`, `Q` | Lokal neu einlesen, beenden |
+
+`--interactive` verlangt ein Terminal. `--list` oder eine Umleitung gibt
+eine Tabelle aus, `--list --compact` eine Spaltenliste. In der Tabelle stehen
+M, D, U und C für geändert, gelöscht, unversioniert und Konflikt. Ein
+Ausrufezeichen kennzeichnet eine unvollständige Prüfung. Die Pfeile zählen
+ausgehende und eingehende Commits.
+
+**Mehrere Repos auf GitHub veröffentlichen.** In der Desktop-App unter
+**GitHub → Ausstehend** Repos markieren und **Vorschau** öffnen. Die erste
+Prüfung bleibt lokal. Klappe je Repo die Commits und Pfade auf. Auch
+ausgeblendete Auswahlen bleiben sichtbar. Entferne Häkchen bei Bedarf.
+
+1. **Bei GitHub prüfen** ruft nur markierte, geeignete Zielbranches ab.
+   **Prüfung abbrechen** verwirft die gesamte Prüfung. Es wird nichts gesendet.
+2. Prüfe die Ergebnisse und wähle **Veröffentlichung bestätigen…**. Der
+   Systemdialog nennt die freigegebenen Ziele, Branches und Commit-IDs.
+   Nur eine Zustimmung startet die Übertragung.
+3. Der Bericht zeigt das Ergebnis je Repo. Einzelne Übertragungen können
+   gelingen, während andere ausfallen. Bei unklarem Ausgang zuerst den
+   Serverstand prüfen. [Voraussetzungen und Grenzen](security.de.md#rust-version).
+
+Im Terminal zeigt `gmf-rs --github-preview .` alle ausstehenden Repos lokal.
+Mit `--json` liefert es `gmf.publication.v1`. Jeder Eintrag in `entries`
+enthält den Prüfgrund `reason` oder `null`, Ziel, Branch, gespeicherte und
+lokale Commit-ID sowie die ermittelten Commits und Pfade. `checked` ist
+offline immer `false`. Eine Sperre ergibt Exit-Code 1. Die Rust-CLI sendet
+nichts. Die Offline-Demo im Browser arbeitet weiterhin ohne Netzwerkzugriff.
 
 **Skripte.** `--json` liefert das eigene Format `gmf.local.v1` mit relativen
 Anzeigenamen, lokalen Messwerten, Branches und Remote-Vergleichen.
@@ -58,19 +93,17 @@ Konfigurations-, Ordner- oder Ausgabefehler. Das bisherige
 [JSON-Schema](json-format.de.md) und die Shell-Funktion bleiben bei Python.
 
 **Grenzen.** Nur vertrauenswürdige Arbeitskopien öffnen. Das installierte
-Git kann z. B. konfigurierte Dateifilter ausführen. Die App startet keinen
-Fetch, Push, Commit oder externen Diff- bzw. Textconv-Treiber. Der Vergleich
-nutzt gleichnamige lokale Tracking-Refs mit Standardzuordnung. Fehlende
-lokale Daten sagen nichts über die aktuelle Erreichbarkeit des Servers aus.
-URL-Umschreibungen, abweichende Zuordnungen und manche flachen Klone führen
-zu Prüfhinweisen. Es gibt keine Freigabe zur Übertragung. Die vollständige
-Branch-Abdeckung, Worktree- und Submodulanalyse sowie der Rechnervergleich
-bleiben vorerst in Python. Unter Windows wird ein Git-Prozess direkt nach
-dem Start einem Job zugeordnet. Bereits vorher gestartete Kinder können
-sich einem Abbruch entziehen.
+Git kann z. B. konfigurierte Dateifilter ausführen. Scan und Vorschau lesen
+lokal. Es gibt keinen Commit und keine externen Diff- oder Textconv-Treiber.
+Der Vergleich nutzt gleichnamige lokale Tracking-Refs mit Standardzuordnung.
+Fehlende lokale Daten sagen nichts über die Erreichbarkeit des Servers aus.
+Vollständige Branch-Abdeckung, Worktree- und Submodulanalyse sowie der
+Rechnervergleich bleiben vorerst in Python. Unter Windows wird ein Git-Prozess
+direkt nach dem Start einem Job zugeordnet. Bereits vorher gestartete Kinder
+können sich einem Abbruch entziehen.
 
-Aus `~/.config/gitmaster_flash/config.json` liest der Kern `skip_dirs`,
-`sync_remote_names`, `sync_remote_hosts`, `publication_excludes` und
+Aus `~/.config/gitmaster_flash/config.json` liest der Kern `compact_from`,
+`skip_dirs`, `sync_remote_names`, `sync_remote_hosts`, `publication_excludes` und
 `git_timeout` (1–120 Sekunden). Ohne Datei gelten die Standardwerte.
 Die Rust-Version schreibt diese Datei nicht.
 
@@ -80,7 +113,7 @@ beziehen Tauri ein. In einer grafischen Sitzung prüft
 `cargo run --locked -p gitmaster-flash -- --smoke-test .` die eingebettete
 Oberfläche mit mindestens einem lesbaren Repo in einem unsichtbaren Fenster.
 Diesen Test auf jeder Zielplattform ausführen. Ein lokaler Entwicklungsbuild
-enthält weder einen Installer noch eine Freigabe zur Veröffentlichung.
+enthält keinen Installer und ist für lokale Tests vorgesehen.
 
 ## Den Entwurf ausprobieren
 
@@ -242,6 +275,13 @@ Diff-Ebenen sowie N, U und R nebeneinander erklären. Technische Details im
 Sicherheitsleitfaden pflegen.
 
 ### Reihenfolge und Abnahme
+
+Der gemeinsame Scan, die interaktive Kompaktansicht und der erste
+GitHub-Ablauf in der Desktop-App sind umgesetzt. Die automatisierten
+Übertragungstests verwenden lokale Testziele. Noch ausstehend sind unter
+anderem die Prüfung mit einem echten GitHub-Testprojekt und die weiteren
+Git-Aktionen im Terminal. Die folgenden Punkte bleiben der Maßstab für
+den vollständigen Umstieg.
 
 1. Python-Verhalten, [JSON](json-format.de.md), Exit-Codes, Pfadidentität und
    Sicherheitsfälle als sprachunabhängige Vergleichstests sichern.

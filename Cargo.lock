@@ -1209,6 +1209,7 @@ version = "0.34.8"
 dependencies = [
  "gmf-core",
  "rfd",
+ "serde_json",
  "tauri",
  "tauri-build",
 ]
@@ -1272,6 +1273,8 @@ dependencies = [
  "ratatui",
  "serde_json",
  "tempfile",
+ "unicode-segmentation",
+ "unicode-width 0.2.0",
 ]
 
 [[package]]
@@ -1281,6 +1284,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "tempfile",
  "url",
  "wait-timeout",
  "windows-sys 0.61.2",

@@ -178,7 +178,7 @@ function heading(rows) {
   $('#heading').innerHTML = `<div class="title"><h1>${view==='publish'?'GitHub · ':''}${title}</h1>
     <span class="counter">${rows.length}</span></div>
     <div class="actions">
-      ${pending ? `<button class="primary" data-action="preview" ${selected.size?'':'disabled'}>${icon('eye')}${TR('Vorschau','Preview')} (${selected.size})</button>` : ''}
+      ${pending ? `<button class="primary" data-action="preview" ${selected.size && !scanning?'':'disabled'}>${icon('eye')}${TR('Vorschau','Preview')} (${selected.size})</button>` : ''}
       ${native && source.root ? button('refresh','refresh',TR('Lokal neu einlesen','Refresh local state'),true,'outlined') : ''}
       ${button('density', app.classList.contains('dense')?'normal':'compact',TR('Zeilenhöhe ändern','Change row height'),true,'outlined')}
     </div>`;
@@ -300,7 +300,7 @@ function render(reset = false) {
   table(rows);
   detail();
   if (native) {
-    for (const control of document.querySelectorAll('[data-action="refresh"],[data-action="source"]')) {
+    for (const control of document.querySelectorAll('[data-action="refresh"],[data-action="source"],[data-action="single"]')) {
       control.disabled = scanning;
     }
   }
@@ -349,6 +349,10 @@ function dialog(id, title, content) {
 }
 function preview(indices) {
   if (!indices.length) return;
+  if (native) {
+    if (!scanning) publicationPreview(indices);
+    return;
+  }
   const lines = indices.map(i => {
     const r = source.repos[i];
     const gh = github(r);
@@ -405,7 +409,7 @@ function palette() {
     ] : []),
     ['search','search',TR('Repository suchen','Search repositories'),TR('Filtert Namen und Branches beim Tippen.','Filter names and branches as you type.'),key+'F','find'],
     ['files','edit',TR('Änderungen ansehen','View changes'),TR('Zeigt die lokalen Dateien des gewählten Repos.','Show local files for the selected repository.'),'A','dateien diff changes'],
-    ['publish','cloud',TR('GitHub-Veröffentlichungen prüfen','Review GitHub publications'),TR('Offene Repos zusammenstellen und die Ziele prüfen. Kein Push.','Select pending repos and review the targets. No push.'),'G','push hochladen senden upload publish'],
+    ['publish','cloud',TR('GitHub-Veröffentlichungen prüfen','Review GitHub publications'),TR('Offene Repos auswählen und die Vorschau öffnen.','Select pending repos and open the preview.'),'G','push hochladen senden upload publish'],
     ['branches','branch',TR('Branches anzeigen','Show branches'),TR('Öffnet die Branch-Liste mit Commit-IDs.','Open the list of branches and commit IDs.'),'','zweige'],
     ['stash','box',TR('Repos mit Stashes','Repositories with stashes'),TR('Filtert nach zwischengespeicherten Änderungen.','Find repositories with stashed changes.'),'S','stash zwischen'],
     ['errors','alert',TR('Prüfprobleme anzeigen','Show inspection issues'),TR('Zeigt Repos mit fehlenden oder fehlerhaften Messungen.','Show repositories with inspection issues.'),'','fehler error'],
@@ -444,8 +448,8 @@ function help() {
     ['Esc',TR('Zurück / Suche löschen','Go back / clear search')],
   ];
   dialog('help',TR('Hilfe & Tastatur','Help & shortcuts'),`<p>${native ? TR(
-    'Lokaler Lesemodus. Die Pfeile zählen Commits gegenüber lokal gespeicherten Remote-Branches. „Gleich“ vergleicht den Dateiinhalt. Die App führt weder Fetch noch Push aus.',
-    'Local read-only mode. Arrows count commits against locally stored remote branches. “Same” compares file content. The app never fetches or pushes.') : TR(
+    'Die Pfeile zählen Commits gegenüber den gespeicherten Remote-Branches. „Gleich“ vergleicht die Dateien. Unter GitHub → Ausstehend kannst du zuerst lokal prüfen, dann ausgewählte Ziele bei GitHub kontrollieren. Erst die Systemabfrage bestätigt das Senden.',
+    'Arrows count commits against stored remote branches. “Same” compares files. Use GitHub → Pending to review locally, then check selected targets on GitHub. Sending requires a separate system confirmation.') : TR(
     'Interaktiver Entwurf. Alle Änderungen an der Ansicht gelten nur bis zum Neuladen. Die Remote-Werte beruhen auf lokal bekannten Daten. Pfeile zeigen Commits voraus oder zurück, „Gleich“ bezieht sich auf den GitHub-Dateistand.',
     'Interactive preview. View settings last until reload. Remote values use local data. Arrows indicate commits ahead or behind. “Same” means matching GitHub files.')}</p>
     ${shortcuts.map(([k,label])=>`<div class="shortcut">${label}<kbd>${k}</kbd></div>`).join('')}
@@ -459,6 +463,9 @@ function sourceDialog() {
       ${source===data?icon('check'):''}</button>`).join('')}`);
 }
 function run(action,id) {
+  if (publicationBusy) return;
+  if (action==='check-targets') { checkTargets(); return; }
+  if (action==='send-targets') { sendTargets(); return; }
   if (modal.open) modal.close();
   if (action.startsWith('explain-')) {
     const [letter,,name,hint,why] = reference().find(([k])=>action==='explain-'+k);
@@ -538,7 +545,9 @@ function run(action,id) {
   }
 }
 
+modal.addEventListener('cancel',e=>{ if (publicationBusy) e.preventDefault(); });
 document.addEventListener('click',e=>{
+  if (publicationBusy) return;
   if (e.target===modal) {
     const r=modal.getBoundingClientRect();
     if (e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom) modal.close();
@@ -623,7 +632,7 @@ function nativeStatus() {
   if (scanning) return `<span>${source.phase==='local' ?
     TR('Vergleiche Branches…','Comparing branches…') : TR('Lese lokale Daten…','Reading local data…')}</span>
     ${button('cancel','x',TR('Abbrechen','Cancel'))}`;
-  if (!source.root) return `<span>${TR('Lokaler Lesemodus','Local read-only mode')}</span>`;
+  if (!source.root) return `<span>${TR('Lokale Übersicht','Local overview')}</span>`;
   return `<button data-action="refresh" title="${TR('Lokal neu einlesen','Refresh local state')}">${icon('clock',14)}
     ${TR('Lokal','Local')} · ${when()} · ${source.elapsedMs} ms</button>`;
 }
@@ -692,9 +701,16 @@ async function readFolder(choose) {
   if (smoke) {
     await document.fonts.ready;
     const rows=document.querySelectorAll('tr[data-row]');
-    const success=ok && source.phase==='complete' && rows.length===source.repos.length &&
+    let success=ok && source.phase==='complete' && rows.length===source.repos.length &&
       rows.length>0 && !source.repos.some(r=>r.unknown) && $('.brand img').naturalWidth>0 &&
       document.fonts.check('14px Geist') && $('tr.active').textContent.includes(current().name);
+    // Auch den nativen Vorschauvertrag prüfen. Der Test darf niemals einen Abruf starten.
+    const pending=source.repos.findIndex(repo=>repo.publish);
+    if (success && pending!==-1) {
+      await publicationPreview([pending]);
+      success=!!modal.querySelector('.publication-item') &&
+        !modal.querySelector('[data-action="send-targets"]');
+    }
     await native.invoke('finish_smoke',{success});
   }
 }

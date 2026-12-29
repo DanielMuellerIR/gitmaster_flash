@@ -4,6 +4,40 @@
 
 Fetch, pull and push use checked target identities and explicit refs. The safeguards apply to actions started through Gitmaster Flash.
 
+## Rust version
+
+The [desktop app and Rust CLI](desktop.md) only read local Git data at
+startup and in previews. Only the desktop app offers separate steps to
+check targets on GitHub and publish changes. The remaining sections
+describe the Python version.
+
+- The working copy needs a clean, named branch and one unambiguous GitHub
+  destination. Standard mappings and matching fetch and push addresses are
+  supported for `https://github.com/owner/repo.git`,
+  `git@github.com:owner/repo.git` or `ssh://git@github.com/owner/repo.git`.
+  The `.git` suffix is optional. The same-name branch must already have a
+  local tracking ref.
+- Linked worktrees, partial clones, submodules, detected Git LFS pointers
+  and custom transport settings can block publication. The check includes
+  a separate `config.worktree`. An outgoing history that touches a path in
+  `publication_excludes` blocks publication. Inspect the content for
+  confidential data before sending. The preview lists commits and paths.
+- Fetch uses a temporary bare repository with access to local Git objects.
+  The app skips Git hooks and URL rewrites. SSH requires a known host key and
+  non-interactive authentication. For HTTPS the app accepts only the helper
+  names `osxkeychain`, `manager`, `manager-core`, `wincred`, `libsecret`,
+  `cache` and `store` without arguments from global or system configuration.
+- The fetched branch must match the stored state. If they differ, fetch
+  outside the Rust app, review the history and rescan with `N`. Only selected
+  and verified entries reach the single-use system confirmation. Immediately
+  before each push the app rechecks the target branch and working copy.
+  Avoid concurrent changes during this step.
+- The push sends the fixed commit ID to one branch. An ancestry check
+  ensures a fast-forward and an explicit lease requires the expected target
+  ID. No tags or new branches are sent. If updating the local tracking ref
+  fails after a successful push, fetch again. Check the server before retrying
+  an uncertain result. The app never retries a push automatically.
+
 ## Fetch and scan state
 
 The initial scan reads local state and remote-tracking refs. `R` refreshes

@@ -2,6 +2,11 @@
 
 [English](json-format.md) · [Deutsch](json-format.de.md)
 
+Dieser Leitfaden beschreibt die Python-Version. Die [Rust-CLI](desktop.de.md)
+kennzeichnet ihre lokalen Ausgaben durch `format`. `gmf-rs --json` liefert
+`gmf.local.v1`, `gmf-rs --github-preview --json` liefert `gmf.publication.v1`.
+Diese Daten eignen sich nicht als Eingabe für den Python-Rechnervergleich.
+
 `schema_version` bezeichnet den JSON-Vertrag, `version` die messende
 Programmversion. Zusätzliche optionale Felder ändern Schema 1 nicht;
 ein künftig inkompatibles Schema wird abgelehnt. Ältere Objekt-Snapshots mit

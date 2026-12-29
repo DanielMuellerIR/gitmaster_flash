@@ -261,3 +261,15 @@ pre span { display: block; padding: 0 12px; width: max-content; min-width: 100%;
   .native .location { display: inline-flex; min-width: 32px; padding: 0; }
   .native .location :is(span,.chevron) { display: none; }
 }
+
+dialog[data-page="publication"] { width: min(660px,94vw); }
+dialog[data-page="publication"] .dialogfoot { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+dialog[data-page="publication"] .primary { gap: 4px; }
+.publication-list { overflow: auto; max-height: 47vh; border-top: 1px solid var(--line); }
+.publication-list article { padding: 14px 6px; }
+.publication-list .detailrow { justify-content: start; gap: 9px; }
+.publication-list .destination { display: block; margin-top: 5px; }
+.publication-list p { margin: 4px 0; }
+.publication-list summary { cursor: pointer; color: var(--brand); font-size: 13px; font-weight: 550; margin-top: 6px; }
+.publication-list :is(ul,ol) { padding-left: 24px; font-size: 13px; }
+.publication-list li { margin: 5px 0; overflow-wrap: anywhere; }

@@ -1,4 +1,4 @@
-//! Ausschließlich lokale, nicht interaktive Git-Abfragen.
+//! Nicht interaktive Git-Aufrufe. Nur der isolierte Transport darf ein Protokoll freigeben.
 use super::Config;
 use std::io::{self, Read};
 use std::path::Path;
@@ -8,6 +8,11 @@ use std::time::{Duration, Instant};
 use wait_timeout::ChildExt;
 
 const LIMIT: u64 = 32 * 1024 * 1024;
+pub(crate) struct Transport<'a> {
+    pub protocol: &'a str,
+    pub helper: &'a str,
+    pub hooks: &'a Path,
+}
 
 pub(crate) struct Git<'a> {
     pub path: &'a Path,
@@ -30,6 +35,26 @@ impl Git<'_> {
         args: &[&str],
         file: Option<&std::ffi::OsStr>,
     ) -> Result<(i32, Vec<u8>), &'static str> {
+        self.execute(args, file, None)
+    }
+
+    /// Für den Ergebnisbericht nur den Arbeitsschritt und den Ausgang übernehmen.
+    /// Die Originalausgabe (auch im Fehlerfall) darf keine URL ins Protokoll tragen.
+    pub fn run_git_logged(
+        &self,
+        args: &[&str],
+        transport: Option<&Transport<'_>>,
+    ) -> Result<Vec<u8>, &'static str> {
+        let (code, out) = self.execute(args, None, transport)?;
+        if code == 0 { Ok(out) } else { Err("git") }
+    }
+
+    fn execute(
+        &self,
+        args: &[&str],
+        file: Option<&std::ffi::OsStr>,
+        transport: Option<&Transport<'_>>,
+    ) -> Result<(i32, Vec<u8>), &'static str> {
         if self.cancelled.load(Ordering::Relaxed) {
             return Err("git");
         }
@@ -43,14 +68,12 @@ impl Git<'_> {
                 "core.fsmonitor=false",
                 "-c",
                 "core.untrackedCache=false",
+                "-c",
+                "log.showSignature=false",
             ])
-            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        if let Some(path) = file {
-            cmd.arg(path);
-        }
         // Insbesondere bei einem Start aus einem Git-Hook darf kein fremder Index wirken.
         for (key, _) in std::env::vars_os() {
             if key
@@ -70,9 +93,56 @@ impl Git<'_> {
             .env("GIT_ALLOW_PROTOCOL", "")
             .env("GIT_NO_REPLACE_OBJECTS", "1")
             .env("LC_ALL", "C");
+        if let Some(t) = transport {
+            // Keine Repo-Konfiguration, keine URL-Umschreibung und kein Anmeldedialog.
+            cmd.env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", t.hooks.join("empty.conf"))
+                .env("GIT_ALLOW_PROTOCOL", t.protocol)
+                .env("GIT_ASKPASS", "")
+                .env("SSH_ASKPASS", "")
+                .env(
+                    "GIT_SSH_COMMAND",
+                    "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes",
+                )
+                .env("GCM_INTERACTIVE", "never")
+                .env("GIT_CONFIG_COUNT", "1")
+                .env("GIT_CONFIG_KEY_0", "core.hooksPath")
+                .env("GIT_CONFIG_VALUE_0", t.hooks)
+                .args([
+                    "-c",
+                    "http.followRedirects=false",
+                    "-c",
+                    "credential.interactive=false",
+                    "-c",
+                    "maintenance.auto=false",
+                    "-c",
+                    "gc.auto=0",
+                ]);
+            if !t.helper.is_empty() {
+                cmd.arg("-c").arg(format!("credential.helper={}", t.helper));
+            }
+        }
+        cmd.args(args);
+        if let Some(path) = file {
+            cmd.arg(path);
+        }
 
         #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        if transport.is_some() {
+            use std::os::unix::process::CommandExt;
+            // SAFETY: setsid ist async-signal-sicher. Keine Passwortabfrage über /dev/tty.
+            unsafe {
+                cmd.pre_exec(|| {
+                    if libc::setsid() == -1 {
+                        Err(io::Error::last_os_error())
+                    } else {
+                        Ok(())
+                    }
+                });
+            }
+        } else {
+            std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        }
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x08000000); // CREATE_NO_WINDOW
 

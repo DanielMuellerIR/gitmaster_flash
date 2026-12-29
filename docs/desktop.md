@@ -14,6 +14,8 @@ The Tauri app and `gmf-rs` use the same scanner in
 [`gmf-core`](../crates/gmf-core/src/lib.rs). Both run independently of Python.
 Development requires Git, Rust with Cargo and, for the desktop window, the
 [Tauri system dependencies](https://v2.tauri.app/start/prerequisites/).
+On Linux the publication confirmation dialog requires `zenity`. If the
+dialog cannot open, the app sends nothing.
 The frontend loads local assets and has no Node build step.
 
 Run these in the project directory. Replace `.` with a folder of projects as needed.
@@ -36,13 +38,46 @@ Untracked files show their names only. Each diff section is limited to
 Edit both palettes in [theme.css](../desktop/theme.css). The application
 and window icons use the [original artwork](gitmaster-flash.png).
 
-**Terminal.** Interactive input and output open the Ratatui view. Use ↑ and ↓
-to select a repository, Enter for details and Esc to go back. Space or `?`
-opens the action search. Type “stash” or “GitHub” and press Enter. Use `/`
-to filter by repo or branch and `Q` to quit. `--interactive` requires a
-terminal. `--list` or redirected output prints a table. M, D, U and C mean
+**Terminal.** Compact view starts automatically with 21 or more repositories.
+`compact_from` sets the largest collection that starts in table view.
+Press **M** to switch at any time. Use `-m` or `--compact` to start with
+columns, or `--table` to start with the table. The line above the footer
+summarizes the selected repo in compact view. **?** opens the symbol key.
+
+| Key | Action |
+|---|---|
+| ↑ ↓, ← → | Select a repo, change columns in compact view |
+| Page Up / Down, Home, End | Turn pages, jump to the first or last repo |
+| Enter, Esc | Open details, go back or clear filters |
+| Space, `/` | Search actions with explanations, filter by repo or branch |
+| `G`, `V` | Show pending GitHub repos, preview the selected repo locally |
+| `N`, `Q` | Rescan locally, quit |
+
+`--interactive` requires a terminal. `--list` or redirected output prints a
+table. `--list --compact` prints columns. In the table M, D, U and C mean
 modified, deleted, untracked and conflict. An exclamation mark indicates an
 incomplete check. Arrows count outgoing and incoming commits.
+
+**Publish several repositories to GitHub.** In the desktop app select
+repositories under **GitHub → Pending** and open **Preview**. The first
+check is local. Expand the commits and paths per repo. The preview includes
+selections hidden by filters. Clear any unwanted checkboxes.
+
+1. **Check on GitHub** fetches only selected, eligible target branches.
+   **Cancel check** discards the entire check. Nothing is sent.
+2. Review the results and select **Confirm publication…**. The system
+   dialog lists the approved targets, branches and commit IDs. Only a
+   positive answer starts the transfer.
+3. Read the result for each repo. Some transfers may succeed while others
+   fail. Check the server before retrying an uncertain outcome.
+   [Requirements and limitations](security.md#rust-version).
+
+In the terminal, `gmf-rs --github-preview .` previews all pending repos
+locally. Add `--json` for `gmf.publication.v1`. Each item in `entries` includes
+a blocking `reason` or `null`, target, branch, stored and local commit IDs,
+plus available commits and paths. `checked` is always `false` offline. A
+blocked entry results in exit code 1. The Rust CLI never sends changes.
+The offline browser demo continues to work without network access.
 
 **Scripts.** `--json` provides the separate `gmf.local.v1` format with relative
 display names, local status, branches and remote comparisons. `localMs`
@@ -55,16 +90,15 @@ and 2 an argument, configuration, folder or output error. Python retains
 the existing [JSON schema](json-format.md) and shell function.
 
 **Limits.** Only open trusted working copies. Installed Git can run configured
-file filters. The app runs no fetch, push, commit, external diff or textconv
-driver. It compares same-name local tracking refs using standard mappings.
-Missing local data says nothing about current server availability. URL
-rewrites, custom mappings and some shallow clones trigger inspection warnings.
-No transfer is approved. Full branch coverage, worktree and submodule analysis
+file filters. Scans and previews read local data. The app creates no commits
+and runs no external diff or textconv drivers. It compares same-name local
+tracking refs with standard mappings. Missing local data says nothing about
+server availability. Full branch coverage, worktree and submodule analysis
 and machine comparison remain in Python. On Windows the scanner assigns Git
 to a job immediately after startup. Children started before assignment may
 escape cancellation.
 
-The core reads `skip_dirs`, `sync_remote_names`, `sync_remote_hosts`,
+The core reads `compact_from`, `skip_dirs`, `sync_remote_names`, `sync_remote_hosts`,
 `publication_excludes` and `git_timeout` (1–120 seconds) from
 `~/.config/gitmaster_flash/config.json`. Defaults apply when the file is absent.
 The Rust version never writes this file.
@@ -74,8 +108,8 @@ Git repositories. `cargo test --workspace --locked` and
 `cargo build --workspace --locked` include Tauri. In a desktop session,
 `cargo run --locked -p gitmaster-flash -- --smoke-test .` checks the embedded
 frontend in a hidden window with at least one readable repository. Run this
-test on each target platform. Local development builds do not include an
-installer or distribution approval.
+test on each target platform. Development builds are intended for local
+testing and do not include an installer.
 
 ## Try the preview
 
@@ -229,6 +263,11 @@ Explain arrow keys per layout, diff layers 1/2/3 and the differences between
 N, U and R together. Keep implementation details in the safety guide.
 
 ### Sequence and acceptance criteria
+
+The shared scanner, interactive compact view and initial desktop GitHub
+workflow are implemented. Automated transfer tests use local destinations.
+Verification with a real GitHub test project and further terminal Git
+actions remain open. The following criteria cover the full migration.
 
 1. Preserve Python behavior, [JSON](json-format.md), exit codes, path identities
    and safety cases as language-independent comparison tests.

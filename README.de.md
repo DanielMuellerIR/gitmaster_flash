@@ -11,9 +11,11 @@ Die Liste zeigt lokale Änderungen, Stashes, Branches und den Remote-Status.
 Das ausgewählte Repository lässt sich direkt prüfen und bearbeiten.
 Gitmaster Flash verwendet die Python-Standardbibliothek und Git.
 
-**Neu in Entwicklung** ist der [lokale Lesemodus in Rust](docs/desktop.de.md)
-für macOS, Linux und Windows. Tauri-App und Terminal teilen sich den Scan.
-Die bisherige Version bleibt für Übertragungen und bestehende Skripte verfügbar.
+Die [Rust-Version für macOS, Linux und Windows](docs/desktop.de.md) ist in
+Entwicklung. Im Terminal wechselt `M` zwischen Kompaktansicht und Tabelle.
+Die Tauri-App zeigt ausgehende Commits für mehrere Repos und kann geprüfte
+Branches nach Bestätigung auf GitHub veröffentlichen. Die folgenden
+Anleitungen beschreiben die bisherige Python-Version.
 
 ![Kompakte Repo-Liste mit dem Befehlsprotokoll darunter](docs/compact.de.svg)
 
