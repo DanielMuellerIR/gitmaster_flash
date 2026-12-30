@@ -70,8 +70,11 @@ HTML-Vorschau aktualisierst du separat. Ein App-Update verändert keine Repos.
 
 Die App speichert die vollständigen Ordnerpfade in ihrer lokalen
 `folders.json`. Vorübergehend nicht erreichbare Ordner bleiben eingetragen.
-Beim Wechsel liest die App den Ordner lokal neu ein. Suchtext, aktuelle
-Repo-Zeile und Scrollposition werden während der Sitzung pro Tab gemerkt.
+Beim Wechsel zeigt die App sofort den zuletzt gewählten Arbeitsbereich
+und den letzten vollständigen Stand des Tabs. Liegt das Einlesen mindestens
+fünf Minuten zurück, prüft sie den Ordner im Hintergrund erneut. Mit **N**
+kannst du jederzeit lokal neu einlesen. Suchtext, aktuelle Repo-Zeile und
+Scrollposition werden während der Sitzung pro Tab gemerkt.
 Die GitHub-Auswahl und Freigaben werden beim Wechsel zurückgesetzt.
 
 ### Übersicht anpassen

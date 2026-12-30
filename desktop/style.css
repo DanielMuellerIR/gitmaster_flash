@@ -435,7 +435,7 @@ td.date, td.outgoing { font: 12px var(--mono); }
 #folder-tabs button[aria-selected=false]:not(:hover) + button[aria-selected=false]:not(:hover)::before {
   content: ''; position: absolute; left: 0; height: 14px; border-left: 1px solid var(--line);
 }
-#folder-tabs button[aria-busy=true] { background: var(--tint); color: var(--brand); opacity: 1; }
+#folder-tabs button[aria-selected=true]:disabled { opacity: 1; }
 #folder-tabs.beyond-left { mask-image: linear-gradient(90deg, transparent, black 12px); }
 #folder-tabs.beyond-right { mask-image: linear-gradient(270deg, transparent, black 12px); }
 #folder-tabs.beyond-left.beyond-right { mask-image: linear-gradient(90deg,transparent,black 12px,black calc(100% - 12px),transparent); }

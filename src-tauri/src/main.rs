@@ -1,10 +1,12 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 use gmf_core::{Config, Snapshot};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Manager, State, ipc::Channel};
 mod editor;
 mod files;
@@ -22,6 +24,7 @@ struct Workspace {
     root: Mutex<Option<PathBuf>>,
     folders: Mutex<folders::Folders>,
     dropped: Mutex<Option<(u64, PathBuf)>>,
+    scans: Mutex<HashMap<PathBuf, (SystemTime, Arc<Snapshot>)>>,
     last: Mutex<Option<Arc<Snapshot>>>,
     cancelled: Arc<AtomicBool>,
     busy: AtomicBool,
@@ -50,6 +53,39 @@ fn startup(state: State<'_, Workspace>) -> (bool, bool, bool, serde_json::Value)
         cfg!(target_os = "macos"),
         state.folders.lock().unwrap().summary(),
     )
+}
+
+// Ein Tabwechsel muss auch das Ziel aller nativen Aktionen umschalten.
+// Der Zeitstempel der Anzeige muss zum gespeicherten Scan passen.
+#[tauri::command]
+fn resume_folder(state: State<'_, Workspace>, id: String, time: u64) -> Result<bool, &'static str> {
+    let _operation = state.begin()?;
+    let root = state.folders.lock().unwrap().resolve(&id)?;
+    let (completed, data) = state
+        .scans
+        .lock()
+        .unwrap()
+        .get(&root)
+        .filter(|(_, data)| data.time == u128::from(time))
+        .cloned()
+        .ok_or("selection")?;
+    state.clear_actions();
+    *state.root.lock().unwrap() = Some(root);
+    *state.last.lock().unwrap() = Some(data);
+    Ok(scan_is_fresh(completed, SystemTime::now()))
+}
+
+fn scan_is_fresh(completed: SystemTime, now: SystemTime) -> bool {
+    now.duration_since(completed)
+        .is_ok_and(|age| age < Duration::from_secs(300))
+}
+
+#[test]
+fn refresh_at_five_minutes_or_after_clock_rollback() {
+    let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1);
+    assert!(scan_is_fresh(start, start + Duration::from_millis(299_999)));
+    assert!(!scan_is_fresh(start, start + Duration::from_secs(300)));
+    assert!(!scan_is_fresh(start, SystemTime::UNIX_EPOCH));
 }
 
 // Neue Pfade kommen ausschließlich aus Startparameter, Dialog oder Drop.
@@ -111,9 +147,15 @@ async fn scan(
         let key = folders::key(&root);
         let mut tabs = state.folders.lock().unwrap();
         tabs.opened(&root);
+        let snapshot = Arc::new(data.clone());
+        state
+            .scans
+            .lock()
+            .unwrap()
+            .insert(root.clone(), (SystemTime::now(), snapshot.clone()));
         *current = Some(root);
         state.clear_actions();
-        *state.last.lock().unwrap() = Some(Arc::new(data.clone()));
+        *state.last.lock().unwrap() = Some(snapshot);
         Ok(Some((data, key, tabs.summary())))
     })
     .await
@@ -197,6 +239,7 @@ fn main() {
             updates::install_update,
             folders::change_folder_tab,
             scan,
+            resume_folder,
             cancel_scan,
             repo_details,
             files::working_action,

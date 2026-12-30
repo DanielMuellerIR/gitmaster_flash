@@ -39,13 +39,15 @@ function saveLayout(){
     }));
   }
 }
-function restoreWorkspace() {
+function restoreWorkspace({favoritesOnly=false}={}) {
   if (!scopeKey || smoke) return;
   try {
     const saved=JSON.parse(localStorage.getItem('workspace-'+scopeKey)||'{}');
-    if (categories().some(c=>c[0]===saved.view) && saved.view!=='since') view=saved.view;
-    if ([...columnKeys,'priority'].includes(saved.sort)) sort=saved.sort;
-    direction=saved.direction===-1?-1:1;
+    if (!favoritesOnly) {
+      if (categories().some(c=>c[0]===saved.view) && saved.view!=='since') view=saved.view;
+      if ([...columnKeys,'priority'].includes(saved.sort)) sort=saved.sort;
+      direction=saved.direction===-1?-1:1;
+    }
     const names=new Set(saved.favorites||[]);
     favorites=new Set(source.repos.flatMap((r,i)=>names.has(r.name)?[i]:[]));
   } catch { favorites.clear(); }

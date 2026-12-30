@@ -7,6 +7,7 @@ const tabVisits=new Map();
 
 function updateFolders(info) {
   folders=info.items;
+  for (const id of tabVisits.keys()) if (!folders.some(f=>f.id===id)) tabVisits.delete(id);
   tabsUnsaved=info.unsaved;
 }
 
@@ -103,9 +104,7 @@ async function changeFolderTab(id,position) {
   savingTabs=true;
   try {
     updateFolders(await native.invoke('change_folder_tab',{id,remove,position}));
-    if (remove) tabVisits.delete(id);
     if (scopeKey && !folders.some(f=>f.id===scopeKey)) {
-      tabVisits.delete(scopeKey);
       closing=true;
     }
     if (closing) {
@@ -125,7 +124,7 @@ async function changeFolderTab(id,position) {
     const next=Math.min(index,folders.length-1);
     await openAvailable([...folders.slice(next),...folders.slice(0,next)]);
   }
-  revealFolder($('#folder-tabs [aria-selected="true"]'),true);
+  if (document.activeElement===document.body) revealFolder($('#folder-tabs [aria-selected="true"]'),true);
 }
 
 async function openAvailable(choices) {
@@ -134,10 +133,26 @@ async function openAvailable(choices) {
   }
 }
 
+function showFolderTab(tabId,visit) {
+  // Vor dem ersten Zeichnen den Ziel-Tab samt Arbeitsbereich auswählen.
+  scopeKey=tabId;
+  source=visit?.source || {root:'',repos:[],phase:'empty'};
+  query=visit?.query || ''; tab=visit?.tab || 'overview'; active=visit?.active ?? 0;
+  firstScan=visit?.firstScan || null;
+  changedNames=visit?.changedNames || new Set();
+  view='all'; sort=''; direction=1; favorites=new Set(); selected.clear();
+  restoreWorkspace();
+  if (visit) view=visit.view;
+  header();
+  render(true);
+  $('#listing').scrollTop=visit?.scroll || 0;
+  virtual?.draw();
+}
+
 async function activateFolder(id) {
   if (id===scopeKey || editor || scanning || savingTabs || modal.open) return;
   await readFolder(false,null,id);
-  revealFolder($('#folder-tabs [aria-selected="true"]'),true);
+  if (document.activeElement===document.body) revealFolder($('#folder-tabs [aria-selected="true"]'),true);
 }
 
 function bindFolderTabs() {

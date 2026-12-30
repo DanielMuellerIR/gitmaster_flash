@@ -740,54 +740,67 @@ async function readFolder(choose,dropId=null,tabId=null) {
   if (scanning || savingTabs || editor) return;
   closeFolderMenu();
   const switching=choose || tabId!==null;
+  const previous=source;
+  const saved={scopeKey,view,query,sort,direction,tab,active,scroll:$('#listing').scrollTop,
+    favorites:new Set(favorites),selected:new Set(selected),firstScan,changedNames};
   if (switching && scopeKey && source.phase==='complete') {
     saveLayout();
-    tabVisits.set(scopeKey,{query,tab,name:current()?.name,scroll:$('#listing').scrollTop,firstScan});
+    tabVisits.set(scopeKey,{source,query,tab,active,scroll:saved.scroll,firstScan,changedNames,view});
   }
   scanning=true;
-  const opening=[...document.querySelectorAll('[data-folder]')].find(el=>el.dataset.folder===tabId);
-  opening?.setAttribute('aria-busy','true');
   scanError='';
-  render();
-  const previous=source;
-  const saved={view,query,sort,direction,tab,active,scroll:$('#listing').scrollTop,favorites:new Set(favorites),selected:new Set(selected)};
+  const visit=tabVisits.get(tabId);
+  let switched=false, finished=false, ok=false, failure, scroll;
   const progress=new native.Channel();
-  let finished=false, switched=false;
   progress.onmessage=partial=>{
-    // Bei einer Aktualisierung bleibt die letzte vollständige Liste bedienbar.
-    if (finished || (!switching && previous.phase==='complete')) return;
+    // Vollständige Daten bleiben während der Aktualisierung bedienbar.
+    if (finished || visit || (!switching && previous.phase==='complete')) return;
     applyScan(partial,!switched);
     switched=true;
   };
-  let ok=false,failure,scroll;
   try {
+    if (tabId!==null) {
+      switched=true;
+      showFolderTab(tabId,visit);
+      if (visit) {
+        const fresh=await native.invoke('resume_folder',{id:tabId,time:source.time});
+        // Ab jetzt gehören auch die nativen Aktionen zum Ziel. Ein Scanfehler
+        // lässt dessen letzte vollständige Anzeige stehen.
+        switched=false;
+        tabVisits.delete(tabId);
+        if (fresh) return;
+      }
+    } else render();
     const result=await native.invoke('scan',{choose,progress,dropId,tabId});
     const [next,scope,info]=Array.isArray(result)?result:[result,''];
     finished=true;
     if (next) {
       if (info) updateFolders(info);
-      const fresh=switched || scope!==scopeKey || !firstScan;
+      const newScope=scope!==scopeKey || (tabId===null && (switched || !firstScan));
       scopeKey=scope;
-      const visit=fresh && tabVisits.get(scope);
-      if (fresh) firstScan=visit?.firstScan||null;
+      const prior=newScope && tabVisits.get(scope);
+      if (newScope) firstScan=prior?.firstScan || null;
       trackChanges(next,!firstScan);
-      applyScan(next,!switched && fresh);
-      if (fresh) {
+      applyScan(next,!switched && newScope);
+      if (newScope) {
         restoreWorkspace();
-        if (visit) {
-          query=visit.query; tab=visit.tab;
-          active=next.repos.findIndex(r=>r.name===visit.name);
-          scroll=visit.scroll;
+        if (prior) {
+          query=prior.query; tab=prior.tab; view=prior.view;
+          active=next.repos.findIndex(r=>r.name===prior.source.repos[prior.active]?.name);
+          scroll=prior.scroll;
         }
+      } else if (tabId!==null && !visit) {
+        restoreWorkspace({favoritesOnly:true});
       }
-      if (fresh || switching) header();
+      tabVisits.delete(scope);
+      if (newScope || choose) header();
       activity(next.repos.length+TR(' Repos lokal geprüft',' repositories scanned locally')+' · '+next.elapsedMs+' ms');
       ok=true;
     }
   } catch (error) {
     if (switched) {
       source=previous;
-      ({view,query,sort,direction,tab,active,favorites,selected,scroll}=saved);
+      ({scopeKey,view,query,sort,direction,tab,active,favorites,selected,scroll,firstScan,changedNames}=saved);
       header();
     }
     failure=error;
@@ -796,7 +809,6 @@ async function readFolder(choose,dropId=null,tabId=null) {
   } finally {
     finished=true;
     scanning=false;
-    opening?.removeAttribute('aria-busy');
     render();
     if (scroll!==undefined) {$('#listing').scrollTop=scroll;virtual?.draw();}
   }
@@ -867,9 +879,10 @@ async function readFolder(choose,dropId=null,tabId=null) {
     if (success && rows.length===1) {
       // Der Test verwendet nur die Liste im Speicher. Erneut über die
       // gespeicherte Kennung öffnen und ausschließlich den Tab entfernen.
+      checks.resume=await native.invoke('resume_folder',{id:scopeKey,time:source.time});
       const [,id,saved]=await native.invoke('scan',{choose:false,tabId:scopeKey,progress:new native.Channel()});
       const closed=await native.invoke('change_folder_tab',{id,remove:true,position:null});
-      success=id===scopeKey && saved.items.length===1 && closed.items.length===0;
+      success=checks.resume && id===scopeKey && saved.items.length===1 && closed.items.length===0;
       checks.reopen=success;
     }
     await native.invoke('finish_smoke',{success,checks});

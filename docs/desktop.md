@@ -64,9 +64,11 @@ HTML preview separately. App updates leave your repositories untouched.
   has focus, press ← or → to switch folders or Alt+← or Alt+→ to move it.
 
 The app stores absolute folder paths in its local `folders.json` file.
-Temporarily unavailable folders stay in the list. Switching tabs runs a
-fresh local scan. Each tab remembers its search, selected repository and
-scroll position for the session. Switching clears GitHub selections and
+Temporarily unavailable folders stay in the list. Switching tabs immediately
+restores the last workspace and complete scan for that tab. If the scan
+is at least five minutes old, the app rescans the folder in the background.
+Press **N** to refresh locally at any time. Each tab remembers its search,
+selected repository and scroll position for the session. Switching clears GitHub selections and
 approvals.
 
 ### Customize the overview

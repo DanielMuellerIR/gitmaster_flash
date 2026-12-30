@@ -186,12 +186,20 @@ pub(super) fn change_folder_tab(
     // den nativen Aktivzustand konsistent zur neuen Tab-Liste bereinigen.
     {
         let mut active = state.root.lock().unwrap();
-        if active.as_ref().is_some_and(|current| !tabs.paths.contains(current)) {
+        if active
+            .as_ref()
+            .is_some_and(|current| !tabs.paths.contains(current))
+        {
             *active = None;
             state.clear_actions();
             *state.last.lock().unwrap() = None;
         }
     }
+    state
+        .scans
+        .lock()
+        .unwrap()
+        .retain(|path, _| tabs.paths.contains(path));
     let _path = result?;
     Ok(tabs.summary())
 }
