@@ -33,6 +33,8 @@ pub struct Entry {
     pub files: Vec<File>,
     #[serde(skip)]
     parents: Vec<String>,
+    #[serde(skip)]
+    has_symlink: bool,
 }
 #[derive(Serialize, Clone)]
 pub struct Shelf {
@@ -108,8 +110,13 @@ fn stack(git: &Git) -> Result<Vec<(String, String)>> {
 }
 
 fn diff_args(entry: &Entry, layer: usize, patch: bool) -> Vec<&str> {
-    let mut args = vec![
-        "--literal-pathspecs",
+    let mut args = Vec::with_capacity(18);
+    // Für Einzelpatches nutzt Git::path_diff Ausschluss-Pathspecs; --literal-pathspecs
+    // würde :(top,exclude,literal) deaktivieren.
+    if !patch {
+        args.push("--literal-pathspecs");
+    }
+    args.extend([
         "diff-tree",
         "--root",
         "--no-commit-id",
@@ -121,11 +128,11 @@ fn diff_args(entry: &Entry, layer: usize, patch: bool) -> Vec<&str> {
         "--no-color",
         "--ignore-submodules=none",
         "--submodule=short",
-    ];
+    ]);
     if patch {
         args.push("-p");
     } else {
-        args.extend(["--name-status", "-z"]);
+        args.extend(["--raw", "-z"]);
     }
     match layer {
         0 => args.extend([entry.parents[0].as_str(), &entry.oid]),
@@ -155,19 +162,31 @@ fn describe(git: &Git, i: usize, oid: String, subject: String) -> Result<Entry> 
         oid,
         parents: fields[1..].to_vec(),
         files: vec![],
+        has_symlink: false,
     };
     let mut files = BTreeMap::<Vec<u8>, File>::new();
     for layer in 0..entry.parents.len() {
         let raw = read(git, &diff_args(&entry, layer, false))?;
         let mut items = raw.split(|b| *b == 0);
-        while let Some(code) = items.next() {
-            if code.is_empty() {
+        while let Some(meta) = items.next() {
+            if meta.is_empty() {
                 break;
             }
-            if !matches!(code, b"A" | b"M" | b"D" | b"T") {
+            // --raw -z liefert `:<oldmode> <newmode> <oldsha> <newsha> <status>\0<path>\0`.
+            let header = meta.strip_prefix(b":").ok_or("stash")?;
+            let mut parts = header.split(|b| *b == b' ');
+            let _old_mode = parts.next().ok_or("stash")?;
+            let new_mode = parts.next().ok_or("stash")?;
+            let _old_sha = parts.next().ok_or("stash")?;
+            let _new_sha = parts.next().ok_or("stash")?;
+            let code = parts.next().ok_or("stash")?;
+            if parts.next().is_some() || !matches!(code, b"A" | b"M" | b"D" | b"T") {
                 return Err("stash");
             }
             let name = items.next().filter(|n| !n.is_empty()).ok_or("stash")?;
+            if new_mode == b"120000" {
+                entry.has_symlink = true;
+            }
             let file = files.entry(name.to_vec()).or_insert_with(|| File {
                 path: display(name),
                 path_key: path_key(name),
@@ -247,6 +266,7 @@ impl Shelf {
         };
         let mut lines = vec![];
         let mut previous = vec![];
+        let mut working_header = None;
         for (i, present) in [!f.working.is_empty(), !f.staged.is_empty(), f.untracked]
             .into_iter()
             .enumerate()
@@ -254,12 +274,23 @@ impl Shelf {
             if !present {
                 continue;
             }
-            let (code, raw) = git.command(&diff_args(e, i, true), Some(os_path(&f.raw)?))?;
+            let (code, raw) = git.path_diff(&diff_args(e, i, true), os_path(&f.raw)?)?;
             if code != 0 {
                 return Err("git");
             }
             if i == 1 && raw == previous {
+                if let Some(idx) = working_header {
+                    lines[idx] = if de {
+                        "Arbeitsbaum und Vorgemerkt"
+                    } else {
+                        "Working tree and Staged"
+                    }
+                    .into();
+                }
                 continue;
+            }
+            if i == 0 {
+                working_header = Some(lines.len());
             }
             lines.push(labels[i].into());
             lines.extend(
@@ -400,6 +431,9 @@ impl Target {
         })
     }
     fn check_paths(&self, git: &Git, entry: &Entry) -> Result<()> {
+        if entry.has_symlink {
+            return Err("collision");
+        }
         let tracked: BTreeSet<_> = self
             .index
             .split(|b| *b == 0)
@@ -496,18 +530,15 @@ impl Plan {
                     };
                     let oid = &expected[i].0;
                     if expected.len() == 1 {
-                        // Für den letzten Eintrag ist kein Positionszugriff nötig.
-                        // Git prüft den alten Wert bei gesperrter Referenz.
-                        write(&[
-                            "-c",
-                            &option,
-                            "update-ref",
-                            "--no-deref",
-                            "-d",
-                            "refs/stash",
-                            oid,
-                        ])
-                        .map_err(|_| "uncertain")?;
+                        // Den gesamten Reflog nur löschen, wenn Spitze UND Eintragszahl
+                        // unter derselben update-ref-Sperre noch exakt übereinstimmen.
+                        git.delete_ref_logged(&option, "refs/stash", oid, || {
+                            if stack(&git)? == expected {
+                                Ok(())
+                            } else {
+                                Err("changed")
+                            }
+                        })?;
                     } else {
                         // Git bietet für einzelne Reflog-Positionen keinen atomaren
                         // OID-Vergleich. Auch die tatsächlich entfernte ID prüfen.
@@ -663,4 +694,131 @@ pub fn message(status: &str, de: bool) -> &'static str {
         ),
     };
     if de { a } else { b }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::process::Command;
+
+    fn git_cmd(repo: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(repo)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    fn init_repo() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        git_cmd(dir.path(), &["init", "-q", "-b", "main"]);
+        fs::write(dir.path().join("a.txt"), "base\n").unwrap();
+        git_cmd(dir.path(), &["add", "a.txt"]);
+        git_cmd(dir.path(), &["commit", "-qm", "init"]);
+        dir
+    }
+
+    #[test]
+    fn staged_only_stash_diff_shows_both_layers_and_excludes_descendants() {
+        let dir = init_repo();
+        let repo = dir.path();
+        // Fall 1: Nur vorgemerkte Änderung vs nur Arbeitsbaum-Änderung.
+        fs::write(repo.join("a.txt"), "changed\n").unwrap();
+        git_cmd(repo, &["stash", "push", "-qm", "working-only"]);
+        fs::write(repo.join("a.txt"), "changed\n").unwrap();
+        git_cmd(repo, &["add", "a.txt"]);
+        git_cmd(repo, &["stash", "push", "-qm", "staged-only"]);
+
+        let shelf = Shelf::report(repo).unwrap();
+        let staged_lines = shelf.diff(0, 0, true).unwrap();
+        let working_lines = shelf.diff(1, 0, true).unwrap();
+        assert_eq!(staged_lines.first().map(String::as_str), Some("Arbeitsbaum und Vorgemerkt"));
+        assert_eq!(working_lines.first().map(String::as_str), Some("Arbeitsbaum"));
+        assert_ne!(staged_lines, working_lines);
+
+        // Fall 2: Datei x -> Verzeichnis x/y schließt im Patch für x den Nachfahren x/y aus.
+        git_cmd(repo, &["rm", "-q", "a.txt"]);
+        fs::create_dir(repo.join("a.txt")).unwrap();
+        fs::write(repo.join("a.txt/child.txt"), "child-secret\n").unwrap();
+        git_cmd(repo, &["add", "a.txt/child.txt"]);
+        git_cmd(repo, &["stash", "push", "-qm", "dir-replace"]);
+        let shelf = Shelf::report(repo).unwrap();
+        let idx = shelf.entries[0]
+            .files
+            .iter()
+            .position(|f| f.path == "a.txt")
+            .unwrap();
+        let patch = shelf.diff(0, idx, false).unwrap().join("\n");
+        assert!(!patch.contains("child-secret"), "{patch}");
+    }
+
+    #[test]
+    fn symlink_stash_is_rejected_before_modifying_worktree() {
+        let dir = init_repo();
+        let repo = dir.path();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("a.txt", repo.join("link.txt")).unwrap();
+            git_cmd(repo, &["add", "link.txt"]);
+            git_cmd(repo, &["stash", "push", "-qm", "with-symlink"]);
+            let head = git_cmd(repo, &["rev-parse", "HEAD"]);
+            let shelf = Shelf::open(repo, "repo", "main", &head).unwrap();
+            assert_eq!(shelf.prepare("pop", &[0]).err(), Some("collision"));
+            assert!(!repo.join("link.txt").exists());
+        }
+    }
+
+    #[test]
+    fn last_stash_delete_aborts_on_aba_reflog_growth() {
+        let dir = init_repo();
+        let repo = dir.path();
+        fs::write(repo.join("a.txt"), "A\n").unwrap();
+        git_cmd(repo, &["stash", "push", "-qm", "stash-A"]);
+        let oid_a = git_cmd(repo, &["rev-parse", "refs/stash"]);
+
+        let git = Git {
+            path: repo,
+            config: &Config::load().unwrap(),
+            cancelled: &AtomicBool::new(false),
+        };
+        let expected = stack(&git).unwrap();
+        assert_eq!(expected.len(), 1);
+
+        // Zwischen Prüfung und Löschen: B und erneut A auf denselben Reflog legen (A -> B -> A).
+        fs::write(repo.join("a.txt"), "B\n").unwrap();
+        git_cmd(repo, &["stash", "push", "-qm", "stash-B"]);
+        let oid_b = git_cmd(repo, &["rev-parse", "refs/stash"]);
+        git_cmd(
+            repo,
+            &["stash", "store", "-m", "stash-A-again", &oid_a],
+        );
+        assert_eq!(git_cmd(repo, &["rev-parse", "refs/stash"]), oid_a);
+        assert_eq!(stack(&git).unwrap().len(), 3);
+
+        let hooks = tempfile::tempdir().unwrap();
+        let option = format!("core.hooksPath={}", hooks.path().to_str().unwrap());
+        let res = git.delete_ref_logged(&option, "refs/stash", &oid_a, || {
+            if stack(&git)? == expected {
+                Ok(())
+            } else {
+                Err("changed")
+            }
+        });
+        assert_eq!(res, Err("changed"));
+        let remaining = stack(&git).unwrap();
+        assert_eq!(remaining.len(), 3);
+        assert!(remaining.iter().any(|(id, _)| id == &oid_b));
+    }
 }

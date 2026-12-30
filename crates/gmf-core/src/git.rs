@@ -289,6 +289,74 @@ impl Git<'_> {
             Err("uncertain")
         }
     }
+
+    /// Löscht eine Referenz nur, wenn `verify` unter der von `update-ref`
+    /// gehaltenen Referenzsperre bestätigt, dass der Reflog unverändert ist.
+    pub fn delete_ref_logged(
+        &self,
+        hooks: &str,
+        reference: &str,
+        old: &str,
+        verify: impl FnOnce() -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        use std::io::{BufRead, BufReader};
+        let mut cmd = self.build_command(
+            &["-c", hooks, "update-ref", "--no-deref", "--stdin"],
+            None,
+            Some(&WriteTarget::Local {
+                index: None,
+                input: &[],
+            }),
+        )?;
+        cmd.stdin(Stdio::piped());
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x08000000);
+        let mut child = cmd.spawn().map_err(|_| "git")?;
+        #[cfg(windows)]
+        let _job = own_job(&mut child).map_err(|_| "git")?;
+        let mut input = child.stdin.take().unwrap();
+        let pipe = child.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(pipe.take(1024))
+                .lines()
+                .map_while(Result::ok)
+            {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let ack = |expected: &str| rx.recv_timeout(self.timeout()).is_ok_and(|s| s == expected);
+        let result = (|| {
+            writeln!(input, "start\ndelete {reference} {old}\nprepare").map_err(|_| "git")?;
+            if !ack("start: ok") || !ack("prepare: ok") {
+                return Err("changed");
+            }
+            verify()?;
+            writeln!(input, "commit").map_err(|_| "uncertain")?;
+            if !ack("commit: ok") {
+                return Err("uncertain");
+            }
+            Ok(())
+        })();
+        // Ohne commit verwirft Git die vorbereitete Löschung bei EOF.
+        drop(input);
+        let status = match child.wait_timeout(self.timeout()) {
+            Ok(Some(s)) => s,
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("uncertain");
+            }
+        };
+        result?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("uncertain")
+        }
+    }
 }
 
 #[cfg(any(windows, test))]

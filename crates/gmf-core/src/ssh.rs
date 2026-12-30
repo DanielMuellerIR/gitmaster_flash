@@ -47,7 +47,7 @@ impl Peer {
             let path = relative.map_or(root, |p| Path::new("~").join(p));
             let folder = path.to_str().ok_or("target")?.to_owned();
             #[cfg(windows)]
-            let folder = folder.trim_start_matches(r"\\?\").replace('\\', "/");
+            let folder = crate::git::windows_git_path(&folder);
             folder
         };
         validate(&folder)?;

@@ -26,7 +26,8 @@ struct Row {
     branch_ids: Option<BTreeMap<String, String>>,
     topology: Option<crate::topology::Topology>,
     stashes: usize,
-    modules: usize,
+    #[serde(rename = "modules")]
+    _modules: usize,
     remotes: Vec<Remote>,
     access: bool,
     unknown: bool,
@@ -181,8 +182,6 @@ impl Inventory {
                         {
                             reasons.push("modules");
                         }
-                    } else if local.modules > 0 || row.modules > 0 {
-                        reasons.push("modules")
                     }
                     if local.remotes.len() != row.remotes.len()
                         || local.remotes.iter().zip(row.remotes).any(|(l, r)| {

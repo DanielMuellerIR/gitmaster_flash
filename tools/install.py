@@ -161,10 +161,13 @@ class ShellSource:
         mask = bytearray()
         # Eine Substitution hat eigene Quote-Regeln. Beim Schließen gilt
         # wieder der Kontext vor dem öffnenden Zeichen.
-        stack: list[tuple[int, bytes, int, bool]] = []
+        # (closer, quote, start, dynamic_kind, subst_kind)
+        # dynamic_kind: "static" | "param" (nur ${...}) | "cmd" ($(...) oder `...`)
+        # subst_kind: "param" für ${...} (dort ist # kein Kommentar), sonst "cmd"
+        stack: list[tuple[int, bytes, int, str, str]] = []
         quote = b""
         start = 0
-        dynamic = False
+        dynamic = "static"
         token_start = True
         i = 0
         content = content.replace(b"\r\n", b"\n")
@@ -181,13 +184,14 @@ class ShellSource:
                 token_start = False
                 i += 2
                 continue
-            if not quote and ch == b"#" and token_start:
+            in_param = bool(stack) and stack[-1][4] == "param"
+            if not quote and not in_param and ch == b"#" and token_start:
                 end = content.find(b"\n", i)
                 i = end if end >= 0 else len(content)
                 continue
             pos = len(text)
             if not quote and shell != "fish" and pair == b"$'":
-                quote, start, dynamic = pair, pos, False
+                quote, start, dynamic = pair, pos, "static"
                 text.extend(pair)
                 mask.extend(b"xx" if stack else pair)
                 token_start = False
@@ -197,13 +201,23 @@ class ShellSource:
                 pair in (b"${", b"$(") or ch == b"`"
             ):
                 if ch == b"`" and not quote and stack and stack[-1][0] == ord("`"):
-                    _, quote, start, dynamic = stack.pop()
+                    _, quote, start, dynamic, _ = stack.pop()
                     token_start = False
                 else:
                     closer = {b"${": ord("}"), b"$(": ord(")")}.get(pair, ord("`"))
-                    stack.append((closer, quote, start, True))
+                    subst_kind = "param" if pair == b"${" else "cmd"
+                    if subst_kind == "cmd":
+                        # Eine Befehlsersetzung macht auch alle umschließenden Ebenen zu "cmd".
+                        stack = [
+                            (c, q, s, "cmd", k) for c, q, s, _, k in stack
+                        ]
+                        outer_dynamic = "cmd"
+                    else:
+                        outer_dynamic = "cmd" if dynamic == "cmd" else "param"
+                    stack.append((closer, quote, start, outer_dynamic, subst_kind))
                     quote = b""
-                    token_start = pair != b"${"
+                    dynamic = "static"
+                    token_start = subst_kind != "param"
                 part = ch if ch == b"`" else pair
                 text.extend(part)
                 mask.extend(b"x" * len(part))
@@ -214,19 +228,20 @@ class ShellSource:
                 if ch == quote[-1:]:
                     self.quotes[start] = (len(text), dynamic)
                     quote = b""
+                    dynamic = "static"
                 token_start = False
             elif ch in (b"'", b'"'):
-                quote, start, dynamic = ch, pos, False
+                quote, start, dynamic = ch, pos, "static"
                 token_start = False
             elif stack and ch[0] == stack[-1][0]:
-                _, quote, start, dynamic = stack.pop()
+                _, quote, start, dynamic, _ = stack.pop()
                 mask.extend(b"x")
                 token_start = False
                 i += 1
                 continue
             else:
                 if stack and ch == b"(":
-                    stack.append((ord(")"), quote, start, dynamic))
+                    stack.append((ord(")"), quote, start, dynamic, "cmd"))
                 token_start = ch in b" \t\n;|&()"
             mask.extend(b"x" if stack or (quote and ch in b";(){}&|\n") else ch)
             i += 1
@@ -288,7 +303,11 @@ def _parse_alias_words(source: ShellSource, pos: int, stop: int | None = None) -
                 raise ValueError(g.t("linux_registration_conflict"))
             if pos in source.quotes:
                 end, dynamic = source.quotes[pos]
-                if end > length or dynamic:
+                if end > length or dynamic == "cmd":
+                    raise ValueError(g.t("linux_registration_conflict"))
+                if dynamic == "param" and not (
+                    ch == b'"' and re.match(rb"[A-Za-z0-9_.-]+=", word)
+                ):
                     raise ValueError(g.t("linux_registration_conflict"))
                 body = content[pos + 1 : end - 1]
                 if ch == b"$":

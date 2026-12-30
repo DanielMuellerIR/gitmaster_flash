@@ -13,6 +13,7 @@ function updateFolders(info) {
 function folderBar() {
   if (!folders.length) return `<button data-action="source" class="location">
     ${icon('folder')}<span>${TR('Ordner öffnen…','Open folder…')}</span>${icon('chevron',14)}</button>`;
+  const hasSelected=folders.some(f=>f.id===scopeKey);
   const tabs=folders.map((f,i)=>{
     const selected=f.id===scopeKey;
     const duplicate=folders.some(other=>other.id!==f.id && other.name===f.name);
@@ -20,7 +21,7 @@ function folderBar() {
     const text=duplicate && parent?parent+'/'+f.name:f.name;
     return `<button type="button" role="tab" data-folder="${f.id}" title="${escape(f.path)}"
       aria-label="${escape(duplicate?f.path:f.name)}" aria-selected="${selected}" aria-controls="listing"
-      aria-haspopup="menu" tabindex="${selected||(!scopeKey && i===0)?0:-1}">
+      aria-haspopup="menu" tabindex="${selected||(!hasSelected && i===0)?0:-1}">
       ${icon('folder',15)}<span>${escape(text)}</span></button>`;
   });
   const add=TR('Ordner öffnen','Open folder')+' · '+key+'O';
@@ -97,11 +98,16 @@ async function changeFolderTab(id,position) {
   if (scanning || savingTabs || editor) return;
   const index=folders.findIndex(f=>f.id===id);
   if (index<0) return;
-  const remove=position===null, closing=remove && scopeKey===id;
+  const remove=position===null;
+  let closing=remove && scopeKey===id;
   savingTabs=true;
   try {
     updateFolders(await native.invoke('change_folder_tab',{id,remove,position}));
     if (remove) tabVisits.delete(id);
+    if (scopeKey && !folders.some(f=>f.id===scopeKey)) {
+      tabVisits.delete(scopeKey);
+      closing=true;
+    }
     if (closing) {
       scopeKey='';source={root:'',repos:[],phase:'empty'};
       query='';view='all';sort='';direction=1;tab='overview';active=0;

@@ -85,6 +85,9 @@ pub(super) async fn check_update(
     state: State<'_, Workspace>,
     updates: State<'_, Updates>,
 ) -> Result<Option<String>, &'static str> {
+    // Früheren Kandidaten vor jeder neuen Prüfung verwerfen, damit ein
+    // anschließender Netzwerk- oder Quellfehler keinen Altstand installierbar lässt.
+    *updates.0.lock().unwrap() = None;
     let suffix = package().filter(|_| !state.smoke).ok_or("portable")?;
     let updater = app
         .updater_builder()

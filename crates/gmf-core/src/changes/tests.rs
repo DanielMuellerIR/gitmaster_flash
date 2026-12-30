@@ -590,6 +590,10 @@ fn file_directory_replacements_have_separate_previews() {
                 "{inner}"
             );
         }
+        let (_, _, cli_inner) = crate::changes::file_report(&f.repo, Path::new("first/child"), "staged").unwrap();
+        assert!(cli_inner.contains("inside") && !cli_inner.contains("initial"), "{cli_inner}");
+        let (_, _, cli_outer) = crate::changes::file_report(&f.repo, Path::new("first"), "staged").unwrap();
+        assert!(cli_outer.contains("initial") && !cli_outer.contains("inside"), "{cli_outer}");
         if !reverse {
             f.git(&["commit", "-qm", "folder"]);
             f.git(&["rm", "-r", "first"]);
@@ -597,6 +601,21 @@ fn file_directory_replacements_have_separate_previews() {
             f.git(&["add", "first"]);
         }
     }
+}
+
+#[test]
+fn file_report_rejects_directory_paths() {
+    let f = Fixture::new();
+    f.initial();
+    fs::create_dir(f.repo.join("sub")).unwrap();
+    f.file("sub/file.txt", "hello\n");
+    f.git(&["add", "sub/file.txt"]);
+    f.git(&["commit", "-qm", "sub"]);
+    assert_eq!(
+        crate::changes::file_report(&f.repo, Path::new("sub"), "combined"),
+        Err("path")
+    );
+    assert!(crate::changes::file_report(&f.repo, Path::new("sub/file.txt"), "combined").is_ok());
 }
 
 #[test]

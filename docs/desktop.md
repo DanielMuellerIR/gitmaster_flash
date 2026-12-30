@@ -448,8 +448,10 @@ separate.
 
 The standalone tool in `tools/sign-update` reads `TAURI_SIGNING_PRIVATE_KEY`
 and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` from the protected process environment
-when signing. It writes one signature per package and a shared `latest.json`.
-Use only final artifacts in the same directory. The signature covers the
+when signing. Before signing, it verifies all five packages against
+`build-manifest.json` (version, architecture, format, size, and SHA-256) and
+then writes one signature per package and a shared `latest.json`. Use only
+final artifacts in the same directory. The signature covers the
 version number. Windows code signing is independent. These steps do not
 publish anything.
 

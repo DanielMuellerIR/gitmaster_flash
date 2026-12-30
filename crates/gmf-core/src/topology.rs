@@ -63,11 +63,22 @@ pub(crate) fn path_key(raw: &[u8]) -> String {
 }
 
 pub(crate) fn child_path(root: &Path, raw: &[u8]) -> Result<PathBuf, ()> {
+    child_path_inner(root, raw, false)
+}
+
+/// Für rein lesende Dateiberichte darf ein bereits geprüfter regulärer Elternpfad
+/// eine fehlende Arbeitsdatei (`NotADirectory`) tragen, etwa beim Wechsel Verzeichnis -> Datei.
+pub(crate) fn child_path_for_read(root: &Path, raw: &[u8]) -> Result<PathBuf, ()> {
+    child_path_inner(root, raw, true)
+}
+
+fn child_path_inner(root: &Path, raw: &[u8], allow_file_parent: bool) -> Result<PathBuf, ()> {
     let path = Path::new(os_path(raw).map_err(|_| ())?);
     if raw.is_empty() || raw.contains(&0) {
         return Err(());
     }
     let mut result = root.to_owned();
+    let mut file_parent = false;
     for component in path.components() {
         let Component::Normal(part) = component else {
             return Err(());
@@ -76,13 +87,20 @@ pub(crate) fn child_path(root: &Path, raw: &[u8]) -> Result<PathBuf, ()> {
             return Err(());
         }
         result.push(part);
+        if file_parent {
+            continue;
+        }
         match fs::symlink_metadata(&result) {
             #[cfg(windows)]
             Ok(m) if std::os::windows::fs::MetadataExt::file_attributes(&m) & 0x400 != 0 => {
                 return Err(());
             }
             Ok(m) if m.is_symlink() => return Err(()),
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) if allow_file_parent && e.kind() == std::io::ErrorKind::NotADirectory => {
+                file_parent = true;
+            }
+            Err(_) => return Err(()),
             _ => {}
         }
     }

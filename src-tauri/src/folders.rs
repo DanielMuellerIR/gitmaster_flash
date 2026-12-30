@@ -181,15 +181,18 @@ pub(super) fn change_folder_tab(
         return Err("selection");
     }
     let mut tabs = state.folders.lock().unwrap();
-    let path = tabs.change(&id, position)?;
-    if remove {
+    let result = tabs.change(&id, position);
+    // Auch wenn eine andere Instanz den aktiven Ordner inzwischen entfernt hat,
+    // den nativen Aktivzustand konsistent zur neuen Tab-Liste bereinigen.
+    {
         let mut active = state.root.lock().unwrap();
-        if active.as_ref() == Some(&path) {
+        if active.as_ref().is_some_and(|current| !tabs.paths.contains(current)) {
             *active = None;
             state.clear_actions();
             *state.last.lock().unwrap() = None;
         }
     }
+    let _path = result?;
     Ok(tabs.summary())
 }
 

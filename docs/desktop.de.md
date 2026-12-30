@@ -474,8 +474,10 @@ mit ihrem angehefteten Ticket archivieren und nach dem Entpacken erneut prüfen.
 
 Das separate Werkzeug in `tools/sign-update` liest beim Signieren
 `TAURI_SIGNING_PRIVATE_KEY` und `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` aus der
-geschützten Prozessumgebung. Es legt zu jeder Datei eine Signatur und dazu
-`latest.json` an. Nur endgültige Pakete im gleichen Verzeichnis verwenden.
+geschützten Prozessumgebung. Es prüft alle fünf Pakete vor der ersten Signatur
+gegen `build-manifest.json` (Version, Zielarchitektur, Format, Größe und
+SHA-256) und legt zu jeder Datei eine Signatur sowie `latest.json` an. Nur
+endgültige Pakete im gleichen Verzeichnis verwenden.
 Die Signatur bindet die Versionsnummer. Windows-Code-Signierung ist davon
 unabhängig. Die folgenden Schritte veröffentlichen nichts.
 

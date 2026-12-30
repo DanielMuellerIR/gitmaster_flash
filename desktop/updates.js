@@ -71,6 +71,7 @@ function updateStatus() {
 
 async function checkUpdate(automatic) {
   if (!updates.supported || updates.status==='checking' || (automatic && !updates.auto)) return;
+  updates.next='';
   updates.status='checking';
   updateStatus();
   try {
@@ -79,6 +80,7 @@ async function checkUpdate(automatic) {
     updates.next=await native.invoke('check_update') || '';
     updates.status=updates.next?'':'current';
   } catch (error) {
+    updates.next='';
     updates.status=error==='source'?'source':'network';
   } finally {
     updateStatus();

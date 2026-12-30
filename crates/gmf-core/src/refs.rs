@@ -62,7 +62,14 @@ fn endpoint_id(raw: &str) -> String {
         url.scheme()
     };
     let port = url.port().map_or_else(String::new, |v| v.to_string());
-    crate::topology::path_key(&Sha256::digest(format!("{kind}:{host}:{port}/{path}")))
+    // Auf privaten SSH-/SCP-Zielen können relative Pfade je Benutzerkonto auf
+    // unterschiedliche Heimatverzeichnisse zeigen; das Konto fließt nur gehasht ein.
+    let authority = if !github && matches!(kind, "scp" | "ssh") && !url.username().is_empty() {
+        format!("{}@{host}", url.username())
+    } else {
+        host
+    };
+    crate::topology::path_key(&Sha256::digest(format!("{kind}:{authority}:{port}/{path}")))
 }
 
 pub(crate) fn endpoint(raw: &str) -> (String, String) {
@@ -414,4 +421,29 @@ fn coverage(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_scp_endpoint_ids_distinguish_user_accounts() {
+        assert_eq!(
+            endpoint_id("alice@server:repo.git"),
+            endpoint_id("alice@server:repo.git")
+        );
+        assert_ne!(
+            endpoint_id("alice@server:repo.git"),
+            endpoint_id("bob@server:repo.git")
+        );
+        assert_ne!(
+            endpoint_id("ssh://alice@server/repo.git"),
+            endpoint_id("ssh://bob@server/repo.git")
+        );
+        assert_eq!(
+            endpoint_id("git@github.com:Example/Repo.git"),
+            endpoint_id("https://github.com/example/repo")
+        );
+    }
 }

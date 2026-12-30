@@ -76,3 +76,36 @@ test('während der Installation ruht der Tages-Timer und nach Abbruch läuft er 
   await pending;
   assert.equal(app.timers.size,1);
 });
+
+test('Quellfehler bei Folgeprüfung verwirft den früheren Kandidaten',async()=>{
+  let mode='ok';
+  const calls=[];
+  const context={
+    native:{async invoke(name,args) {
+      calls.push([name,args]);
+      if (name==='update_info') return ['0.1.0',true];
+      if (name==='check_update') {
+        if (mode==='source') throw 'source';
+        return '0.2.0';
+      }
+      if (name==='install_update') throw 'unexpected-install';
+      throw Error(name);
+    }},
+    smoke:false, modal:{open:false,querySelector:()=>null}, page:'', lang:'de',
+    publicationBusy:false, TR:de=>de, dialog:()=>{}, escape:String, $:()=>null,
+    Date:{now:()=>200000000},
+    setTimeout(){return 1;}, clearTimeout(){},
+    localStorage:{getItem:()=>null,setItem(){}}
+  };
+  const code=readFileSync(new URL('../desktop/updates.js',import.meta.url),'utf8');
+  const app=runInNewContext(code+'\n;({startUpdates,checkUpdate,installUpdate,updates})',context);
+  await app.startUpdates();
+  await app.checkUpdate(false);
+  assert.equal(app.updates.next,'0.2.0');
+  mode='source';
+  await app.checkUpdate(false);
+  assert.equal(app.updates.status,'source');
+  assert.equal(app.updates.next,'');
+  await app.installUpdate();
+  assert.deepEqual(calls.map(([name])=>name),['update_info','check_update','check_update']);
+});

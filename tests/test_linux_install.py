@@ -397,6 +397,28 @@ raise SystemExit(int(os.environ.get('GMF_TEST_RC', '0')))
             self.assertEqual(installer.main(["--shell", "bash"]), 1)
         write.assert_not_called()
 
+    def test_double_quoted_param_expansion_in_alias_and_hash_in_default_value(self):
+        bashrc = self.home / ".bashrc"
+        bashrc.write_text(
+            'alias work="cd ${HOME}/work"\n'
+            'alias alt="cd $HOME/work"\n'
+            'echo "${x:-foo # bar}" # echter kommentar\n',
+            encoding="utf-8",
+        )
+        self.install("bash")
+        self.assertIn("gmf", bashrc.read_text(encoding="utf-8"))
+
+        # Nachfolgender gmf-Alias auf derselben Zeile sowie Befehlsersetzung bleiben gesperrt.
+        for bad in (
+            'alias work="cd ${HOME}/work" gmf="evil"\n',
+            'alias work="$(id)"\n',
+            'alias "${NAME}=evil"\n',
+        ):
+            with self.subTest(bad=bad):
+                bashrc.write_text(bad, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    self.install("bash")
+
     def test_check_runs_selftests_without_installing(self):
         with (
             patch.object(installer.sys, "platform", "linux"),
