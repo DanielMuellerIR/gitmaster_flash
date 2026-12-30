@@ -193,6 +193,7 @@ dialog { width: min(515px,94vw); max-height: 82vh; padding: 22px; background: va
 dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(2px); }
 .dialogtitle, .shortcut { justify-content: space-between; }
 .dialogtitle { margin-bottom: 15px; }
+.update-auto { display: flex; gap: 9px; align-items: center; cursor: pointer; }
 .dialogfoot { margin-top: 18px; text-align: right; }
 .shortcut, article { padding: 10px 0; border-bottom: 1px solid var(--line); }
 dialog p { margin: 12px 0; line-height: 1.6; }

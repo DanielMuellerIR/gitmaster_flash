@@ -140,6 +140,7 @@ function sidebar() {
     <div class="sidefoot">
       ${native?`<button data-action="inventory" ${scanning||source.phase!=='complete'?'disabled':''}>${icon('panel')}${TR('Rechnervergleich','Compare scans')}</button>`:''}
       ${native?`<button data-action="log">${icon('clock')}${TR('Protokoll','Activity')}<kbd>${key}J</kbd></button>`:''}
+      ${native?`<button data-action="updates">${icon('cloud')}<span>${updateLabel()}</span></button>`:''}
       <button data-action="lang">${icon('globe')}${TR('Sprache','Language')}<b>${lang.toUpperCase()}</b></button>
       <button data-action="help">${icon('help')}${TR('Hilfe & Tastatur','Help & shortcuts')}<kbd>?</kbd></button>
     </div>`;
@@ -429,6 +430,7 @@ function reference() {
 function palette() {
   const commands = [
     ...(native ? [
+      ['updates','cloud',TR('App-Updates','App updates'),TR('Neue Version suchen und automatische Suche einstellen.','Check for updates and manage automatic checks.'),'','updates aktualisieren version'],
       ['source','folder',TR('Ordner öffnen','Open folder'),TR('Ein Repo oder mehrere Projekte lokal prüfen.','Inspect one repo or a folder of projects.'),key+'O','open ordner wechseln'],
       ...(current() && count(current()) && !scanning ? [sharedCommand('edit')] : []),
       ...(current()?.stashes && !scanning ? [sharedCommand('shelf')] : []),
@@ -510,6 +512,8 @@ function sourceDialog() {
 function run(action,id) {
   if (publicationBusy || editor?.busy) return;
   if (editor) return;
+  if (action==='check-update') { checkUpdate(false); return; }
+  if (action==='install-update') { installUpdate(); return; }
   if (action==='check-targets') { checkTargets(); return; }
   if (action==='send-targets') { sendTargets(); return; }
   if (modal.open) modal.close();
@@ -523,6 +527,7 @@ function run(action,id) {
   }
   switch (action) {
     case 'dismiss': break;
+    case 'updates': updateDialog(); break;
     case 'actions': palette(); break;
     case 'source': if (native) readFolder(true); else sourceDialog(); break;
     case 'refresh': if (native && source.root) readFolder(false); break;
@@ -876,6 +881,7 @@ async function startDesktop() {
     const [hasRoot,testing,platformMac,info]=await native.invoke('startup');
     if (platformMac) document.body.classList.add('mac');
     smoke=testing;
+    startUpdates();
     startingDesktop=false;
     if (info) {updateFolders(info);header();}
     native.invoke('editors').then(names=>{ if (names) { editorNames=names; if (editor) drawTools(); } }).catch(()=>{});

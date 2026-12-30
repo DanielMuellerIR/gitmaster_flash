@@ -18,7 +18,9 @@ in beiden Programmen. **Z** öffnet die Stashes mit Dateivorschau und Auswahl.
 Der Rechnervergleich liest gespeicherte Stände oder fragt sie per SSH ab.
 Im Terminal wechselt **M** zwischen kompakter Ansicht
 und Tabelle. Mehrere GitHub-Repos lassen sich gemeinsam prüfen und nach
-Bestätigung veröffentlichen. Die folgenden Anleitungen beschreiben die
+Bestätigung veröffentlichen. Unter **App-Updates** kannst du die tägliche Suche
+abschalten, manuell nachsehen und eine neue Version installieren.
+Die folgenden Anleitungen beschreiben die
 weiterhin verfügbare Python-Version.
 
 ![Kompakte Repo-Liste mit dem Befehlsprotokoll darunter](docs/compact.de.svg)

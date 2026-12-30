@@ -8,4 +8,5 @@ dist/
 /.codeqa/
 # Rust-Workspace und generierte Tauri-Schemata
 /target/
+/tools/sign-update/target/
 /src-tauri/gen/

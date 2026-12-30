@@ -115,8 +115,20 @@ pub(super) fn editors(app: AppHandle) -> [String; 2] {
     })
 }
 
+pub(super) fn editor_picker() -> rfd::AsyncFileDialog {
+    let picker = rfd::AsyncFileDialog::new();
+    #[cfg(target_os = "macos")]
+    let picker = picker
+        .set_directory("/Applications")
+        .add_filter("App", &["app"]);
+    #[cfg(windows)]
+    let picker = picker.add_filter("App", &["exe"]);
+    picker
+}
+
 #[tauri::command]
 pub(super) async fn choose_editor(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, Workspace>,
     tool: String,
@@ -132,14 +144,7 @@ pub(super) async fn choose_editor(
             fs::remove_file(file).map_err(|_| "config")?;
         }
     } else {
-        let picker = rfd::AsyncFileDialog::new();
-        #[cfg(target_os = "macos")]
-        let picker = picker
-            .set_directory("/Applications")
-            .add_filter("App", &["app"]);
-        #[cfg(windows)]
-        let picker = picker.add_filter("App", &["exe"]);
-        if let Some(choice) = picker.pick_file().await {
+        if let Some(choice) = editor_picker().set_parent(&window).pick_file().await {
             if !allowed(choice.path()) {
                 return Err("tool");
             }
@@ -176,7 +181,7 @@ fn launch(command: &mut Command, wait: bool) -> Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-fn open(path: &Path, tool: &str, custom: Option<PathBuf>) -> Result<()> {
+pub(super) fn open(path: &Path, tool: &str, custom: Option<PathBuf>) -> Result<()> {
     let mut cmd = Command::new("/usr/bin/open");
     if tool == "reveal" {
         cmd.arg("-R");
@@ -192,7 +197,7 @@ fn open(path: &Path, tool: &str, custom: Option<PathBuf>) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn open(path: &Path, tool: &str, custom: Option<PathBuf>) -> Result<()> {
+pub(super) fn open(path: &Path, tool: &str, custom: Option<PathBuf>) -> Result<()> {
     if tool == "reveal" {
         let uri = url::Url::from_file_path(path).map_err(|_| "path")?;
         if launch(
@@ -230,7 +235,7 @@ fn open(path: &Path, tool: &str, custom: Option<PathBuf>) -> Result<()> {
 }
 
 #[cfg(windows)]
-fn open(path: &Path, tool: &str, custom: Option<PathBuf>) -> Result<()> {
+pub(super) fn open(path: &Path, tool: &str, custom: Option<PathBuf>) -> Result<()> {
     let path = path.to_str().ok_or("path")?;
     let path = if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{share}")
@@ -333,6 +338,7 @@ fn fresh_inventory(root: &Path) -> Result<gmf_core::Snapshot> {
 /// darf weder eine bestehende Datei noch einen symbolischen Link überschreiben.
 #[tauri::command]
 pub(super) async fn inventory_file(
+    window: tauri::WebviewWindow,
     state: State<'_, Workspace>,
     time: u64,
     save: bool,
@@ -343,7 +349,9 @@ pub(super) async fn inventory_file(
         return Err("selection");
     }
     let root = inventory_root(&state, time)?;
-    let picker = rfd::AsyncFileDialog::new().add_filter("JSON", &["json"]);
+    let picker = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .add_filter("JSON", &["json"]);
     let choice = if save {
         picker
             .set_file_name("gitmaster-flash.json")
@@ -383,6 +391,7 @@ pub(super) async fn inventory_file(
 
 #[tauri::command]
 pub(super) async fn compare_ssh(
+    window: tauri::WebviewWindow,
     state: State<'_, Workspace>,
     time: u64,
     target: String,
@@ -400,6 +409,7 @@ pub(super) async fn compare_ssh(
         "Read repository state via SSH? The peer receives the folder path."
     };
     if !super::editor::confirm(
+        &window,
         "Gitmaster Flash · SSH",
         format!("{prompt}\n\n{}", peer.description()),
     )

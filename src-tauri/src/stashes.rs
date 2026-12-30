@@ -60,6 +60,7 @@ pub(super) async fn stash_diff(
 
 #[tauri::command]
 pub(super) async fn run_stash(
+    window: tauri::WebviewWindow,
     state: State<'_, Workspace>,
     id: u64,
     mode: String,
@@ -78,7 +79,7 @@ pub(super) async fn run_stash(
     if note.chars().count() > 5000 {
         return Err("long");
     }
-    if !super::editor::confirm("Gitmaster Flash · Stashes", note).await {
+    if !super::editor::confirm(&window, "Gitmaster Flash · Stashes", note).await {
         return Ok(None);
     }
     state.clear_actions();

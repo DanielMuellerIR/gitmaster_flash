@@ -13,6 +13,18 @@
       "csp": "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg1MzgzNTM4N0EyMkJGQjQKUldTMHZ5SjZPRFU0aFR6b2V6d3YrbXMrR0Q0S2FaUmgvUFBUS1A2Z0gwYnM3R29vSHFuU3ZXZ2cK",
+      "endpoints": [
+        "https://github.com/DanielMuellerIR/gitmaster_flash/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",

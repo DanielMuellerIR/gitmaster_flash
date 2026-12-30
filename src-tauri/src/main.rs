@@ -12,6 +12,9 @@ mod folders;
 mod publish;
 mod stashes;
 mod sync;
+#[cfg(feature = "system-test")]
+mod system_test;
+mod updates;
 mod window;
 
 #[derive(Default)]
@@ -53,6 +56,7 @@ fn startup(state: State<'_, Workspace>) -> (bool, bool, bool, serde_json::Value)
 // Zum Wiederöffnen ist nur die Kennung eines vorhandenen Tabs zulässig.
 #[tauri::command]
 async fn scan(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     choose: bool,
     drop_id: Option<u64>,
@@ -77,7 +81,11 @@ async fn scan(
             .ok_or("selection")?;
         Some(path)
     } else if choose {
-        let Some(folder) = rfd::AsyncFileDialog::new().pick_folder().await else {
+        let Some(folder) = rfd::AsyncFileDialog::new()
+            .set_parent(&window)
+            .pick_folder()
+            .await
+        else {
             return Ok(None);
         };
         Some(folder.path().to_owned())
@@ -150,9 +158,15 @@ fn finish_smoke(app: AppHandle, success: bool, checks: serde_json::Value) {
 fn main() {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
+    #[cfg(feature = "system-test")]
+    if first.as_deref() == Some(std::ffi::OsStr::new("--system-test")) {
+        return system_test::run();
+    }
     let smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-test"));
     let root = if smoke { args.next() } else { first }.map(PathBuf::from);
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Updates::default())
         .manage(Workspace {
             root: Mutex::new(root),
             smoke,
@@ -178,6 +192,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             startup,
+            updates::update_info,
+            updates::check_update,
+            updates::install_update,
             folders::change_folder_tab,
             scan,
             cancel_scan,

@@ -39,6 +39,7 @@ type Results = Result<Option<Vec<(usize, &'static str)>>, &'static str>;
 
 #[tauri::command]
 pub(super) async fn run_transfers(
+    window: tauri::WebviewWindow,
     state: State<'_, Workspace>,
     id: u64,
     indices: Vec<usize>,
@@ -113,6 +114,7 @@ pub(super) async fn run_transfers(
         targets.join("\n\n")
     };
     if !confirm(
+        &window,
         "Gitmaster Flash",
         format!("{title} ({})\n\n{summary}", steps.len()),
     )

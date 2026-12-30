@@ -2,8 +2,8 @@
 
 [English](desktop.md) · [Deutsch](desktop.de.md) · [Übersicht](../README.de.md)
 
-Desktop und Terminal verwenden denselben Rust-Kern. Beide starten lokal
-und öffnen eine Netzwerkverbindung erst auf Anforderung. Die mitgelieferten
+Desktop und Terminal verwenden denselben Rust-Kern. Der Scan bleibt lokal.
+Git-Übertragungen starten nur auf Anforderung. Die mitgelieferten
 Python-Module bleiben für den bisherigen SSH- und Skriptbetrieb verfügbar.
 
 ## Rust-Version starten
@@ -36,6 +36,23 @@ wird zurückgesetzt. Abbrechen verwirft den begonnenen Scan. Sprache und
 Farbschema bleiben lokal gespeichert. Die Paletten
 stehen in [theme.css](../desktop/theme.css). Das [Original-Icon](gitmaster-flash.png)
 liefert die Motive für die App- und Fenstericons.
+
+### App-Updates
+
+Öffne **App-Updates** links unten oder über die Aktionssuche. Die installierte
+App fragt beim Start und im laufenden Betrieb frühestens nach 24 Stunden
+wieder bei GitHub Releases nach einer neuen Version. GitHub erhält dabei
+keine Repo-Namen, Ordnerlisten oder Git-Zugangsdaten. Entferne den Haken bei
+**Täglich nach Updates suchen**, um die Automatik abzuschalten. **Jetzt prüfen**
+bleibt verfügbar. Ohne Verbindung kannst du lokal weiterarbeiten.
+
+Bei **Update verfügbar** siehst du die Version. Erst **Update installieren**
+und deine Bestätigung im Systemdialog starten den Download. Die App prüft
+Signatur und Version und startet nach der Installation neu. Unter Linux kann
+die Paketverwaltung beim DEB nach einer Berechtigung fragen. Unterstützt sind
+die Mac-App auf Apple Silicon, Windows-Installationen per NSIS für x64 und ARM64
+sowie AppImage und DEB unter Linux x64. Portable Archive, Terminal und
+HTML-Vorschau aktualisierst du separat. Ein App-Update verändert keine Repos.
 
 ### Ordner-Tabs
 
@@ -129,7 +146,8 @@ Ab 21 Repos erscheint automatisch die Kompaktansicht.
 `compact_from` legt fest, bis zu welcher Anzahl die Tabelle startet.
 Mit **M** jederzeit wechseln. `-m` oder `--compact` startet direkt mit
 Spalten, `--table` mit der Tabelle. Im kompakten Modus erklärt die Zeile
-über der Fußleiste das gewählte Repo. **?** zeigt die Legende.
+über der Fußleiste das gewählte Repo. **⑂1** weist auf einen weiteren Branch
+hin. **?** zeigt die Legende.
 
 | Taste | Funktion |
 |---|---|
@@ -224,7 +242,10 @@ Arbeitsbaum bleibt dabei erhalten.
 Fast-Forward. **P** sendet ausgehende Commits an das konfigurierte private
 Ziel. Für beide Aktionen muss der Server oder SSH-Alias in
 `sync_remote_hosts` stehen. Der Remote-Name allein genügt nicht.
-Prüfe zuvor Commits und Pfade. Das Terminal erwartet `fetch`, `pull`
+Prüfe zuvor Commits, Pfade und bei SSH den Benutzer sowie den absoluten oder
+relativen Zielpfad. Ein Pull sperrt HEAD und den Zielbranch vor dem Übernehmen.
+Bei einem Sammelabruf brichst du mit Esc oder Strg+C zwischen zwei Repos ab.
+Das Terminal erwartet `fetch`, `pull`
 oder `push` und Enter. Die Desktop-App zeigt einen Systemdialog.
 Ändert sich der Serverstand, zuerst mit **U** abrufen und neu prüfen.
 Bei unklarem Ausgang die tatsächlichen Git-Stände klären, bevor du
@@ -431,3 +452,43 @@ alternative Oberflächen für denselben Kern offen.
 
 Optionale Erweiterungen sind eigene Gruppen, Menüleistenintegration,
 zusätzliche Kontrastpaletten und die Prüfung von Releases oder Tags.
+
+### Updatepakete prüfen
+
+Die Versionsnummer des Workspaces muss zu den gebauten Programmen passen.
+Die Updatequelle ist die Datei `latest.json` am jeweils neuesten GitHub-Release.
+Das Tag lautet `v<Version>`. Für das lokale Paketverzeichnis gelten diese Namen.
+
+| Paket | Dateiname |
+|---|---|
+| Notarisierte Mac-App, als einzelne .app im Archiv | `Gitmaster-Flash-macos-arm64.app.tar.gz` |
+| Windows-Installer für x64 und ARM64 | `Gitmaster-Flash-windows-x64-setup.exe` und `Gitmaster-Flash-windows-arm64-setup.exe` |
+| Linux x64 | `Gitmaster-Flash-linux-x64.AppImage` und `Gitmaster-Flash-linux-x64.deb` |
+
+Windows mit `tauri build --bundles nsis` und Linux mit
+`tauri build --bundles deb,appimage` paketieren. Auf neueren Distributionen
+hilft `NO_STRIP=1`, falls das mitgelieferte strip die Systembibliotheken
+nicht lesen kann. Der Installer trägt das Paketformat in die Anwendung ein.
+Das DMG selbst ist kein Updatearchiv. Erst nach der Notarisierung die App
+mit ihrem angehefteten Ticket archivieren und nach dem Entpacken erneut prüfen.
+
+Das separate Werkzeug in `tools/sign-update` liest beim Signieren
+`TAURI_SIGNING_PRIVATE_KEY` und `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` aus der
+geschützten Prozessumgebung. Es legt zu jeder Datei eine Signatur und dazu
+`latest.json` an. Nur endgültige Pakete im gleichen Verzeichnis verwenden.
+Die Signatur bindet die Versionsnummer. Windows-Code-Signierung ist davon
+unabhängig. Die folgenden Schritte veröffentlichen nichts.
+
+```sh
+export GMF_UPDATE_DIR="$PWD/dist/native"
+cargo run --locked --release --manifest-path tools/sign-update/Cargo.toml -- sign "$GMF_UPDATE_DIR"
+cargo run --locked --release --manifest-path tools/sign-update/Cargo.toml -- verify "$GMF_UPDATE_DIR"
+cargo test --locked --release -p gitmaster-flash verify_release_packages -- --ignored
+node --test tests/desktop-updates.mjs
+```
+
+Der letzte Rust-Test prüft mit Tauri alle fünf Pakete offline und verwirft
+geänderte Dateien und falsche Versionsangaben. Für die interaktive Abnahme
+`cargo run --release -p gitmaster-flash --features system-test -- --system-test`
+aufrufen. Erst Nein, dann Ja wählen, beide Auswahldialoge abbrechen und die
+Testdatei in Fastra und VSCodium kontrollieren. Testtabs anschließend schließen.

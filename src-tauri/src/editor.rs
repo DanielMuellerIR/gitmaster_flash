@@ -97,8 +97,9 @@ pub(super) async fn change_diff(
     })
 }
 
-pub(super) async fn confirm(title: &str, text: String) -> bool {
+pub(super) async fn confirm(window: &tauri::WebviewWindow, title: &str, text: String) -> bool {
     AsyncMessageDialog::new()
+        .set_parent(window)
         .set_title(title)
         .set_description(text)
         .set_level(MessageLevel::Warning)
@@ -110,6 +111,7 @@ pub(super) async fn confirm(title: &str, text: String) -> bool {
 
 #[tauri::command]
 pub(super) async fn stage_change(
+    window: tauri::WebviewWindow,
     state: State<'_, Workspace>,
     id: u64,
     request: u64,
@@ -136,6 +138,7 @@ pub(super) async fn stage_change(
             (false, false) => "Unstage this file? The working file stays unchanged.",
         };
         if !confirm(
+            &window,
             "Gitmaster Flash",
             format!(
                 "{question}\n\n{} · {}\n{}",
@@ -156,6 +159,7 @@ pub(super) async fn stage_change(
 
 #[tauri::command]
 pub(super) async fn commit_changes(
+    window: tauri::WebviewWindow,
     state: State<'_, Workspace>,
     id: u64,
     files: Vec<usize>,
@@ -183,6 +187,7 @@ pub(super) async fn commit_changes(
         "Commit only the staged versions of these files locally?"
     };
     if !confirm(
+        &window,
         "Gitmaster Flash · Commit",
         format!(
             "{question}\n\n{} · {} ({})\n{paths}\n\n{message}",

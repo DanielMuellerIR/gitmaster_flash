@@ -100,6 +100,7 @@ pub(super) async fn check_publication(
 
 #[tauri::command]
 pub(super) async fn confirm_publication(
+    window: tauri::WebviewWindow,
     state: State<'_, Workspace>,
     id: u64,
     de: bool,
@@ -130,6 +131,7 @@ pub(super) async fn confirm_publication(
         "Publish these branches to GitHub now?"
     };
     let answer = AsyncMessageDialog::new()
+        .set_parent(&window)
         .set_title(format!("Gitmaster Flash · GitHub ({})", targets.len()))
         .set_description(format!("{text}\n\n{}", targets.join("\n\n")))
         .set_level(MessageLevel::Warning)

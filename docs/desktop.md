@@ -2,8 +2,8 @@
 
 [English](desktop.md) · [Deutsch](desktop.de.md) · [Overview](../README.md)
 
-The desktop app and terminal share one Rust core. Both start locally.
-Network operations require a user action. The bundled Python modules
+The desktop app and terminal share one Rust core. Scans stay local.
+Git transfers require a user action. The bundled Python modules
 remain available for existing SSH workflows and scripts.
 
 ## Run the Rust version
@@ -34,6 +34,22 @@ Refreshing clears the GitHub batch selection. Cancelling discards the new
 scan. The app remembers language and theme locally.
 Edit both palettes in [theme.css](../desktop/theme.css). The application
 and window icons use the [original artwork](gitmaster-flash.png).
+
+### App updates
+
+Open **App updates** at the bottom of the sidebar or through the action palette.
+The installed app checks GitHub Releases at startup and while running, at most
+once every 24 hours. No repository names, folder lists or Git credentials
+are sent. Clear **Check for updates daily** to disable automatic checks.
+**Check now** stays available. You can keep working offline.
+
+Select **Update available** to see the version. **Install update** and a
+confirmation in the system dialog start the download. The app verifies the
+signature and version, installs the package and restarts. On Linux, installing a
+DEB may require administrator privileges. Supported packages are the Mac app
+on Apple Silicon, Windows NSIS installations on x64 and ARM64, and Linux x64
+AppImage and DEB installations. Update portable archives, the terminal and the
+HTML preview separately. App updates leave your repositories untouched.
 
 ### Folder tabs
 
@@ -120,7 +136,8 @@ Compact view starts automatically with 21 or more repositories.
 `compact_from` sets the largest collection that starts in table view.
 Press **M** to switch at any time. Use `-m` or `--compact` to start with
 columns, or `--table` to start with the table. The line above the footer
-summarizes the selected repo in compact view. **?** opens the symbol key.
+summarizes the selected repo in compact view. **⑂1** indicates one additional
+branch. **?** opens the symbol key.
 
 | Key | Action |
 |---|---|
@@ -211,7 +228,9 @@ tracking branches and leaves working files unchanged.
 **L** fast-forwards to the reviewed private sync branch. **P** sends outgoing
 commits to the configured private target. Both actions require the server or
 SSH alias in `sync_remote_hosts`. A remote name alone is insufficient.
-Review the commits and paths first.
+Review the commits and paths first. For SSH check the login and whether the
+target path is absolute or relative. Pull locks HEAD and the target branch
+before applying changes. Use Esc or Ctrl+C to stop a batch fetch between repos.
 The terminal requires `fetch`, `pull` or `push` followed by Enter. The desktop
 app uses a system dialog. If the server tip changes, fetch with **U** and
 review again. Inspect actual Git state before retrying an uncertain operation.
@@ -407,3 +426,43 @@ same core if needed.
 
 Optional additions include custom groups, menu bar integration, extra
 contrast palettes and checks for releases or tags.
+
+### Verify update packages
+
+Use the workspace version that matches the actual applications. The update
+source is `latest.json` on the latest GitHub release. The tag is `v<version>`.
+Use the following names in the local package directory.
+
+| Package | Filename |
+|---|---|
+| Notarized Mac app as a single .app in the archive | `Gitmaster-Flash-macos-arm64.app.tar.gz` |
+| Windows installers for x64 and ARM64 | `Gitmaster-Flash-windows-x64-setup.exe` and `Gitmaster-Flash-windows-arm64-setup.exe` |
+| Linux x64 | `Gitmaster-Flash-linux-x64.AppImage` and `Gitmaster-Flash-linux-x64.deb` |
+
+Package Windows with `tauri build --bundles nsis` and Linux with
+`tauri build --bundles deb,appimage`. On newer distributions set `NO_STRIP=1`
+if the bundled strip tool cannot read system libraries. The bundler embeds
+the package format in the executable. For Mac updates, archive the notarized
+app with its stapled ticket and verify it again after extraction. Keep the DMG
+separate.
+
+The standalone tool in `tools/sign-update` reads `TAURI_SIGNING_PRIVATE_KEY`
+and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` from the protected process environment
+when signing. It writes one signature per package and a shared `latest.json`.
+Use only final artifacts in the same directory. The signature covers the
+version number. Windows code signing is independent. These steps do not
+publish anything.
+
+```sh
+export GMF_UPDATE_DIR="$PWD/dist/native"
+cargo run --locked --release --manifest-path tools/sign-update/Cargo.toml -- sign "$GMF_UPDATE_DIR"
+cargo run --locked --release --manifest-path tools/sign-update/Cargo.toml -- verify "$GMF_UPDATE_DIR"
+cargo test --locked --release -p gitmaster-flash verify_release_packages -- --ignored
+node --test tests/desktop-updates.mjs
+```
+
+The last Rust test verifies all five packages offline using Tauri and rejects
+altered bytes and version numbers. Run the interactive check with
+`cargo run --release -p gitmaster-flash --features system-test -- --system-test`.
+Choose No, then Yes, cancel both pickers, check the test file in Fastra and
+VSCodium, then close the test tabs.

@@ -16,7 +16,8 @@ main view. Use ↑ and ↓ to change files and Space to preview the working file
 **C** opens the commit workflow in both apps. **Z** opens stashes with file previews and selection.
 Compare saved scans or read a second scan over SSH. In the terminal, **M** switches
 between compact and table views. You can review several GitHub repositories
-and publish the approved branches together. The following instructions cover
+and publish the approved branches together. Open **App updates** to disable
+daily checks, check manually or install a new version. The following instructions cover
 the existing Python version.
 
 ![Compact repository list with the command log underneath](docs/compact.svg)
