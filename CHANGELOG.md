@@ -7,6 +7,10 @@ Git log.
 
 ## [0.34.8]
 
+- Introduce the desktop app and Rust terminal for macOS, Windows and Linux. Inspect local changes, stashes and remote status across repositories.
+- Folder tabs restore the last workspace immediately. Switching to a tab with a scan at least five minutes old refreshes it in the background.
+- Compare files, stage changes, commit locally and inspect stashes before applying them. Preview and publish selected branches across GitHub repositories.
+- Compare saved scans or computers over SSH. The desktop app checks for signed updates through GitHub Releases.
 - Separate SSH aliases, reject encoded SSH authorities and compare decoded SSH paths. Improve startup file checks and comparisons of older snapshots.
 
 ## [0.34.7]

@@ -509,7 +509,13 @@ pub fn file_report(root: &Path, file: &Path, mode: &str) -> Result<(String, Stri
             }
         } else {
             let (code, out) = git.command(
-                &["--literal-pathspecs", "ls-files", "-z", "--error-unmatch", "--"],
+                &[
+                    "--literal-pathspecs",
+                    "ls-files",
+                    "-z",
+                    "--error-unmatch",
+                    "--",
+                ],
                 Some(os_path(raw)?),
             )?;
             if code != 0 || !out.split(|b| *b == 0).any(|entry| entry == raw) {

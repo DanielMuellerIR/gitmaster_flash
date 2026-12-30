@@ -744,8 +744,14 @@ mod tests {
         let shelf = Shelf::report(repo).unwrap();
         let staged_lines = shelf.diff(0, 0, true).unwrap();
         let working_lines = shelf.diff(1, 0, true).unwrap();
-        assert_eq!(staged_lines.first().map(String::as_str), Some("Arbeitsbaum und Vorgemerkt"));
-        assert_eq!(working_lines.first().map(String::as_str), Some("Arbeitsbaum"));
+        assert_eq!(
+            staged_lines.first().map(String::as_str),
+            Some("Arbeitsbaum und Vorgemerkt")
+        );
+        assert_eq!(
+            working_lines.first().map(String::as_str),
+            Some("Arbeitsbaum")
+        );
         assert_ne!(staged_lines, working_lines);
 
         // Fall 2: Datei x -> Verzeichnis x/y schließt im Patch für x den Nachfahren x/y aus.
@@ -800,10 +806,7 @@ mod tests {
         fs::write(repo.join("a.txt"), "B\n").unwrap();
         git_cmd(repo, &["stash", "push", "-qm", "stash-B"]);
         let oid_b = git_cmd(repo, &["rev-parse", "refs/stash"]);
-        git_cmd(
-            repo,
-            &["stash", "store", "-m", "stash-A-again", &oid_a],
-        );
+        git_cmd(repo, &["stash", "store", "-m", "stash-A-again", &oid_a]);
         assert_eq!(git_cmd(repo, &["rev-parse", "refs/stash"]), oid_a);
         assert_eq!(stack(&git).unwrap().len(), 3);
 

@@ -7,6 +7,10 @@ Verlauf steht im Git-Log.
 
 ## [0.34.8]
 
+- Die Desktop-App und das Rust-Terminal für macOS, Windows und Linux zeigen mehrere Repositories, lokale Änderungen, Stashes und den Stand der Remotes.
+- Ordner-Tabs öffnen den letzten Arbeitsbereich sofort. Ab fünf Minuten prüft die App den Ordner beim Wechsel im Hintergrund.
+- Dateien vergleichen, Änderungen vormerken, lokal committen und Stashes vor dem Anwenden prüfen. Mehrere GitHub-Repositories lassen sich nach einer Vorschau gemeinsam veröffentlichen.
+- Gespeicherte Stände oder Rechner per SSH vergleichen. Die Desktop-App prüft signierte Updates über GitHub Releases.
 - SSH-Aliase trennen, kodierte SSH-Autoritäten ablehnen und dekodierte SSH-Pfade vergleichen. Startdateien und ältere Snapshots genauer prüfen.
 
 ## [0.34.7]

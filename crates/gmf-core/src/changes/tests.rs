@@ -590,10 +590,18 @@ fn file_directory_replacements_have_separate_previews() {
                 "{inner}"
             );
         }
-        let (_, _, cli_inner) = crate::changes::file_report(&f.repo, Path::new("first/child"), "staged").unwrap();
-        assert!(cli_inner.contains("inside") && !cli_inner.contains("initial"), "{cli_inner}");
-        let (_, _, cli_outer) = crate::changes::file_report(&f.repo, Path::new("first"), "staged").unwrap();
-        assert!(cli_outer.contains("initial") && !cli_outer.contains("inside"), "{cli_outer}");
+        let (_, _, cli_inner) =
+            crate::changes::file_report(&f.repo, Path::new("first/child"), "staged").unwrap();
+        assert!(
+            cli_inner.contains("inside") && !cli_inner.contains("initial"),
+            "{cli_inner}"
+        );
+        let (_, _, cli_outer) =
+            crate::changes::file_report(&f.repo, Path::new("first"), "staged").unwrap();
+        assert!(
+            cli_outer.contains("initial") && !cli_outer.contains("inside"),
+            "{cli_outer}"
+        );
         if !reverse {
             f.git(&["commit", "-qm", "folder"]);
             f.git(&["rm", "-r", "first"]);
