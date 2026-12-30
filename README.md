@@ -1,28 +1,101 @@
 <p align="center">
-  <img src="docs/gitmaster-flash.png" width="128" alt="Gitmaster Flash project icon">
+  <img src="docs/gitmaster-flash.png" width="88" alt="Gitmaster Flash project icon">
 </p>
 
 <h1 align="center">Gitmaster Flash</h1>
 
 **🌐 Sprache / Language:** [English](README.md) · [Deutsch](README.de.md)
 
-Gitmaster Flash lists the Git repositories under a directory. Review local
-changes, stashes, branches and remote status, then work on the selected
-repository directly.
+Gitmaster Flash brings the Git repositories in a folder into one window on
+**macOS, Windows and Linux**. See which projects have uncommitted changes,
+which branches are ahead and where you left a stash. Select a repository
+to inspect its files without leaving the overview.
 
-The [Rust version for macOS, Linux and Windows](docs/desktop.md) includes
-a desktop app and an interactive terminal. Click a file to compare it in the
-main view. Use ↑ and ↓ to change files and Space to preview the working file.
-**C** opens the commit workflow in both apps. **Z** opens stashes with file previews and selection.
-Compare saved scans or read a second scan over SSH. In the terminal, **M** switches
-between compact and table views. You can review several GitHub repositories
-and publish the approved branches together. Open **App updates** to disable
-daily checks, check manually or install a new version. The following instructions cover
-the existing Python version.
+[Releases](https://github.com/DanielMuellerIR/gitmaster_flash/releases) ·
+[Installation](docs/installation.md) · [Desktop guide](docs/desktop.md)
 
-![Compact repository list with the command log underneath](docs/compact.svg)
+![macOS overview with three folder tabs, branch and remote status for 16 repositories, and changes in atlas-shop](docs/screenshots/macos.png)
 
-## Quick start
+## Get started
+
+Install Git and choose the package for your system from the release assets.
+The desktop app runs without Python.
+
+| Platform | Package | How to start |
+| --- | --- | --- |
+| macOS · Apple Silicon | DMG | Drag **Gitmaster Flash.app** to **Applications**. |
+| Windows · x64 or ARM64 | Setup EXE or portable ZIP | Run the installer or extract the ZIP and open `gitmaster-flash.exe`. Requires WebView2. |
+| Linux · x64 | DEB or AppImage | Install the DEB or make the AppImage executable and run it. The app uses GTK 3, WebKitGTK 4.1 and Zenity. |
+
+You can also [build from source](docs/desktop.md#run-the-rust-version).
+To explore the interface with sample data, open [desktop/index.html](desktop/index.html)
+locally in a browser. The preview cannot run Git commands.
+
+## Find the repositories that need attention
+
+Open a folder containing several repositories. In the **macOS** screenshot
+above, **Changes** narrows 16 repositories down to seven with local changes
+or stashes. Select **atlas-shop** to see its three changed files, two
+stashes and outgoing commits.
+
+Use **+** to open another folder. Each tab remembers its view, search and
+scroll position. Switching back shows the last scan immediately. After
+five minutes, switching back also starts a fresh local scan in the background.
+
+- **N** rescans local files and stored Git references. **U** lets you fetch from a remote.
+- **⌘K** on macOS or **Ctrl+K** on Windows and Linux opens the action palette.
+- **Compare scans** compares the current folder with a saved snapshot or another computer over SSH.
+
+## Review a change and commit selected files
+
+Press **C** or click a file to open **Changes & commit**. In this **Windows**
+example, the checkout now waives shipping on orders of 50 or more.
+**Side by side** shows the old and new code. Only the test file is staged
+and checked for the commit. The change to `checkout.js` is still unstaged.
+
+![Windows side-by-side diff of checkout.js with checkout.test.js selected for the commit](docs/screenshots/windows.png)
+
+Use **↑** and **↓** to switch files and **Space** to preview the working
+file. Stage the files you want, check the selection under **Staged**, then
+enter a message and confirm the local commit.
+
+## Inspect a stash before restoring it
+
+Press **Z** to open **Manage stashes**. In this **Linux** example, two
+stashes belong to the same branch. Click a file to preview its changes.
+The checkbox selects the entire stash. **Apply & keep** restores the
+changes and keeps the stash available.
+
+![Linux in dark mode showing the shipping change in one of two stashes on feature/shipping](docs/screenshots/linux.png)
+
+## Publish and update
+
+Under **GitHub → Pending**, select repositories and open **Preview**.
+Review the commits and paths for each branch before checking the targets
+on GitHub and confirming publication. See the [transfer and safety guide](docs/security.md).
+
+**App updates** lets you check manually, disable daily checks and install
+signed updates on [supported installations](docs/desktop.md#app-updates).
+
+## Terminal
+
+The Rust terminal `gmf-rs` shares the desktop scanner on all three platforms.
+Run it interactively or use it in scripts.
+
+```sh
+gmf-rs .
+gmf-rs --list --view publish .
+gmf-rs --json . > scan.json
+```
+
+[Desktop and Rust CLI reference](docs/desktop.md) · [Python CLI reference](docs/cli.md)
+
+<details>
+<summary>Python terminal on macOS and Linux · installation, keys and examples</summary>
+
+![Compact Python terminal view with the command log underneath](docs/compact.svg)
+
+### Python quick start
 
 Requires Python 3.9+, Git 2.36+ and a UTF-8 terminal with curses on macOS or
 Linux. From a checkout or an unpacked source archive, try the demo first.
@@ -47,7 +120,7 @@ selected repository. To run directly, use `python3 gitmaster_flash.py ~/projects
 See the [installation guide](docs/installation.md) for shell selection,
 existing registrations and the startup files involved.
 
-## Repository overview
+### Repository overview
 
 Repositories needing attention appear first. The detail layout shows file
 counts, branch and remotes. Above 20 repositories the default is a compact
@@ -68,7 +141,7 @@ Pull, push and GitHub publication use previews or confirmations bound to the
 reviewed repository state. See the [transfer and safety guide](docs/security.md)
 for their conditions and what a fetch updates.
 
-## Keys
+### Keys
 
 The footer shows common shortcuts. `H` opens the Git action guide and
 command log. Letter keys work in either case.
@@ -100,7 +173,7 @@ command log. Letter keys work in either case.
 | X | stop the background fetch and retain completed results |
 | Q | quit |
 
-## Command line
+### Command line
 
 ```sh
 gmf ~/projects --list --view changes
@@ -115,6 +188,8 @@ comparison reads repository status from that host. Snapshots can include
 local paths, branch names and remote names.
 The [CLI guide](docs/cli.md) covers flags, exit codes, file diffs and stashes.
 The [JSON format](docs/json-format.md) describes snapshots and findings.
+
+</details>
 
 ## Configuration and development
 
@@ -132,5 +207,5 @@ A nod to Grandmaster Flash and the quick cuts between records.
 
 Gitmaster Flash uses the [WTFPL](LICENSE). The source archive includes
 its own code, tests and documentation. Git, Python and curses come from
-the system. The desktop preview includes Geist and Geist Mono under the
+the system. The desktop app includes Geist and Geist Mono under the
 [SIL Open Font License 1.1](desktop/fonts/Geist-OFL.txt).
