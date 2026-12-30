@@ -156,7 +156,7 @@ class ShellSource:
 
     def __init__(self, content: bytes, shell: str):
         self.shell = shell
-        self.quotes: dict[int, tuple[int, bool]] = {}
+        self.quotes: dict[int, tuple[int, str]] = {}
         text = bytearray()
         mask = bytearray()
         # Eine Substitution hat eigene Quote-Regeln. Beim Schließen gilt
@@ -197,9 +197,7 @@ class ShellSource:
                 token_start = False
                 i += 2
                 continue
-            if shell != "fish" and quote in (b"", b'"') and (
-                pair in (b"${", b"$(") or ch == b"`"
-            ):
+            if shell != "fish" and quote in (b"", b'"') and (pair in (b"${", b"$(") or ch == b"`"):
                 if ch == b"`" and not quote and stack and stack[-1][0] == ord("`"):
                     _, quote, start, dynamic, _ = stack.pop()
                     token_start = False
@@ -208,9 +206,7 @@ class ShellSource:
                     subst_kind = "param" if pair == b"${" else "cmd"
                     if subst_kind == "cmd":
                         # Eine Befehlsersetzung macht auch alle umschließenden Ebenen zu "cmd".
-                        stack = [
-                            (c, q, s, "cmd", k) for c, q, s, _, k in stack
-                        ]
+                        stack = [(c, q, s, "cmd", k) for c, q, s, _, k in stack]
                         outer_dynamic = "cmd"
                     else:
                         outer_dynamic = "cmd" if dynamic == "cmd" else "param"
@@ -283,7 +279,9 @@ def check_definitions(content: bytes) -> None:
         raise ValueError(g.t("linux_registration_conflict"))
 
 
-def _parse_alias_words(source: ShellSource, pos: int, stop: int | None = None) -> tuple[list[str], int]:
+def _parse_alias_words(
+    source: ShellSource, pos: int, stop: int | None = None
+) -> tuple[list[str], int]:
     """Dekodiert nur statische Aliaswörter an den schon ermittelten Positionen."""
     content = source.content
     shell = source.shell
@@ -305,9 +303,7 @@ def _parse_alias_words(source: ShellSource, pos: int, stop: int | None = None) -
                 end, dynamic = source.quotes[pos]
                 if end > length or dynamic == "cmd":
                     raise ValueError(g.t("linux_registration_conflict"))
-                if dynamic == "param" and not (
-                    ch == b'"' and re.match(rb"[A-Za-z0-9_.-]+=", word)
-                ):
+                if dynamic == "param" and not (ch == b'"' and re.match(rb"[A-Za-z0-9_.-]+=", word)):
                     raise ValueError(g.t("linux_registration_conflict"))
                 body = content[pos + 1 : end - 1]
                 if ch == b"$":
@@ -589,8 +585,9 @@ def main(argv: list[str] | None = None) -> int:
         print(g.t("linux_testing"), flush=True)
         # Mehrere CLI-Vertragstests prüfen die englische Grundausgabe. Nur
         # den Testprozess vereinheitlichen, die Sprache des Installers erhalten.
-        environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
-                           LC_ALL="C.UTF-8", LANGUAGE="en", PYTHONUTF8="1")
+        environment = dict(
+            os.environ, PYTHONDONTWRITEBYTECODE="1", LC_ALL="C.UTF-8", LANGUAGE="en", PYTHONUTF8="1"
+        )
         environment["PYTHONPATH"] = os.pathsep.join(
             part for part in (str(ROOT), environment.get("PYTHONPATH")) if part
         )
