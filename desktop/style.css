@@ -67,11 +67,12 @@ small, p { font-size: 13px; font-weight: 400; color: var(--dim); }
 span, p, code, h2, strong, small { overflow-wrap: anywhere; }
 #app {
   display: grid;
+  --top-height: 64px;
   --left: var(--saved-left,clamp(216px, 16.7vw, 255px));
   --right: var(--saved-right,clamp(310px, 24.5vw, 425px));
   --row: 46px;
   grid-template-columns: var(--left) minmax(0, 1fr) var(--right);
-  grid-template-rows: 64px minmax(0,1fr);
+  grid-template-rows: var(--top-height) minmax(0,1fr);
   height: 100%;
   overflow: hidden;
   overflow: clip;
@@ -84,6 +85,20 @@ span, p, code, h2, strong, small { overflow-wrap: anywhere; }
 .brand { display: flex; padding: 0 20px; align-items: center; gap: 10px; white-space: nowrap; font-size: 17px; letter-spacing: -.5px; }
 .brand { width: clamp(216px,16.7vw,255px); border-right: 1px solid var(--line); background: var(--side); }
 .tools { flex: 1; min-width: 0; display: flex; align-items: center; padding: 0 18px; gap: 8px; }
+.windows #app { --top-height: 48px; }
+.native:is(.linux,.windows) #top { user-select: none; -webkit-user-select: none; }
+.native:is(.linux,.windows) #top .brand {
+  display: flex; flex: none; width: auto; padding: 0 0 0 12px; font-size: 15px; gap: 8px; border: 0; background: none;
+}
+.native:is(.linux,.windows) #top .brand img { width: 30px; height: 30px; }
+.native:is(.linux,.windows) #top .brand > * { pointer-events: none; }
+.native:is(.linux,.windows) #top .tools { padding-inline: 4px; }
+.window-drag { flex: 0 0 clamp(16px,2.4vw,36px); }
+.windows #top :is(.brand,.window-drag) { app-region: drag; }
+.caption-space { flex: 0 0 156px; }
+.window-controls { display: flex; flex: none; align-items: center; gap: 2px; padding: 0 10px 0 4px; }
+.window-controls button { width: 32px; padding: 0; }
+.window-controls [data-window="close"]:hover { background: var(--action); color: var(--on-action); }
 .location { margin-right: auto; min-width: 0; max-width: 25%; }
 .location span, nav span, .name span, td.branch span, .detailrow span:not(.badge), .fileitem span {
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
@@ -221,7 +236,7 @@ pre span { display: block; padding: 0 12px; width: max-content; min-width: 100%;
 @media (max-width: 1080px) {
   #app { --right: 0px; }
   #app.overlay #inspector {
-    position: fixed; right: 0; top: 64px; bottom: 0; z-index: 4; width: min(365px,100vw);
+    position: fixed; right: 0; top: var(--top-height); bottom: 0; z-index: 4; width: min(365px,100vw);
     box-shadow: var(--shadow);
   }
   .tools { gap: 4px; padding: 0 10px; }
@@ -236,11 +251,10 @@ pre span { display: block; padding: 0 12px; width: max-content; min-width: 100%;
   th.select,td.select { width: 35px; }
 }
 @media (max-width: 735px) {
-  #app { --left: 0px; grid-template-rows: 54px minmax(0,1fr); }
+  #app { --left: 0px; --top-height: 54px; }
   .brand { display: none; }
   #sidebar { display: none; }
-  #app.show-nav #sidebar { display: flex; position: fixed; top: 54px; bottom: 0; left: 0; width: 235px; z-index: 6; box-shadow: var(--shadow); }
-  #app.overlay #inspector { top: 54px; }
+  #app.show-nav #sidebar { display: flex; position: fixed; top: var(--top-height); bottom: 0; left: 0; width: 235px; z-index: 6; box-shadow: var(--shadow); }
   #heading { padding: 13px 12px; min-height: 59px; flex-wrap: wrap; }
   h1 { font-size: 18px; }
   #summary { padding: 6px 10px; flex-wrap: wrap; gap: 3px; }
@@ -413,7 +427,7 @@ td.date, td.outgoing { font: 12px var(--mono); }
 @media (max-width:1080px) { #resize-right { display: none; } }
 @media (max-width:735px) { #resize-left { display: none; } }
 @media (min-width:1081px) {
-  #app:not(.no-nav) .brand:not(.mac .brand) { width: var(--left); }
+  body:not(.mac,.linux,.windows) #app:not(.no-nav) .brand { width: var(--left); }
 }
 
 /* Die Ordnerleiste hat einen eigenen horizontalen Scrollbereich.
@@ -463,6 +477,7 @@ td.date, td.outgoing { font: 12px var(--mono); }
   #folder-tabs button { padding-inline: 8px; }
 }
 @media (max-width: 820px) {
+  .native:is(.linux,.windows) #top .brand strong { display: none; }
   #top .folder-bar + .search { flex-basis: 110px; }
   #top .tools:has(.folder-bar) { padding-inline: 5px; gap: 2px; }
 }

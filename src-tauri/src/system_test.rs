@@ -13,6 +13,7 @@ pub(super) fn run() {
     window.min_height = None;
     window.width = 530.;
     window.height = 390.;
+    window.decorations = true;
     window.url = tauri::WebviewUrl::External("about:blank".parse().unwrap());
     tauri::Builder::default()
         .setup(|app| {

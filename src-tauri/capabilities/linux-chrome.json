@@ -1,0 +1,7 @@
+{
+  "identifier": "linux-chrome",
+  "description": "Fensterknöpfe der Linux-Titelleiste bedienen.",
+  "platforms": ["linux"],
+  "windows": ["main"],
+  "permissions": ["core:window:allow-minimize", "core:window:allow-is-maximized", "core:window:allow-toggle-maximize", "core:window:allow-close"]
+}

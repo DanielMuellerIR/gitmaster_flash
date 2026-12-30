@@ -8,6 +8,7 @@ const demo = demoData();
 const native = window.__TAURI__?.core;
 let source = native ? {root:'',repos:[],phase:'empty'} : personal || demo;
 let startingDesktop=!!native, scanning = false, scanError = '', smoke = false;
+let windowChrome = '', maximized = false;
 const waiting = () => source.phase==='names' || source.phase==='local';
 let lang = 'de', view = 'all', query = '', sort = '', direction = 1, tab = 'overview';
 let active = 0, selected = new Set(), favorites = new Set(), page = '';
@@ -23,6 +24,7 @@ const paths = {
   settings: 'M4 6h6m4 0h6M4 12h10m4 0h2M4 18h2m4 0h10M10 4v4m8 2v4M6 16v4',
   code: 'm8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16',
   plus: 'M12 5v14M5 12h14', minus: 'M5 12h14',
+  maximize: 'M5 5h14v14H5z', restore: 'M3 8h13v13H3zM8 5V3h13v13h-2',
   refresh: 'M20 6v5h-5M4 18v-5h5M5 8a8 8 0 0 1 15 3M4 13a8 8 0 0 0 15 3',
   repo: 'M6 3h13v14H6a3 3 0 0 0 0 6h13v-3 M3 20V6a3 3 0 0 1 3-3 M8 7h6 M8 10h3',
   folder: 'M3 19V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1ZM3 10h18',
@@ -111,9 +113,59 @@ function visible() {
   }
   return rows;
 }
+function windowControls() {
+  if (windowChrome==='windows') return '<div class="caption-space" data-tauri-drag-region></div>';
+  if (windowChrome!=='linux') return '';
+  const label=maximized?TR('Wiederherstellen','Restore'):TR('Maximieren','Maximize');
+  return `<div class="window-controls" role="group" aria-label="${TR('Fenstersteuerung','Window controls')}">
+    <button type="button" data-window="minimize" aria-label="${TR('Minimieren','Minimize')}" title="${TR('Minimieren','Minimize')}">${icon('minus',15)}</button>
+    <button type="button" data-window="toggleMaximize" aria-label="${label}" title="${label}">${icon(maximized?'restore':'maximize',15)}</button>
+    <button type="button" data-window="close" aria-label="${TR('Fenster schließen','Close window')}" title="${TR('Fenster schließen','Close window')}">${icon('x',15)}</button>
+  </div>`;
+}
+async function updateMaximized() {
+  maximized=await window.__TAURI__.window.getCurrentWindow().isMaximized();
+  const control=$('[data-window="toggleMaximize"]');
+  if (control) {
+    const label=maximized?TR('Wiederherstellen','Restore'):TR('Maximieren','Maximize');
+    control.title=label;
+    control.setAttribute('aria-label',label);
+    control.innerHTML=icon(maximized?'restore':'maximize',15);
+  }
+}
+function updateCaptionTheme() {
+  if (windowChrome==='windows') {
+    const style=getComputedStyle(document.body);
+    const colors=['--bg','--label','--hover'].map(token=>parseInt(style.getPropertyValue(token).trim().slice(1),16));
+    native.invoke('set_caption_theme',{dark:document.body.classList.contains('dark'),colors,german:lang==='de'}).catch(console.error);
+  }
+}
+function bindLinuxWindowDrag() {
+  const chrome=window.__TAURI__.window.getCurrentWindow();
+  let start;
+  document.addEventListener('mousedown',e=>{
+    if (e.button!==0 || !e.target.hasAttribute('data-tauri-drag-region')) return;
+    // Ein sofortiger Systemdrag verschluckt unter WebKitGTK den ersten
+    // Klick. Erst beim Ziehen an den Fenstermanager abgeben.
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.detail===2) {
+      start=null;
+      chrome.toggleMaximize().catch(console.error);
+    } else start=[e.clientX,e.clientY];
+  },true);
+  document.addEventListener('mousemove',e=>{
+    if (!start || !(e.buttons&1) || Math.hypot(e.clientX-start[0],e.clientY-start[1])<4) return;
+    start=null;
+    chrome.startDragging().catch(console.error);
+  });
+  window.addEventListener('mouseup',()=>{ start=null; });
+  window.addEventListener('blur',()=>{ start=null; });
+}
 function header() {
   $('#top').innerHTML = `
     <div class="brand" data-tauri-drag-region>${logo}<strong>Gitmaster Flash</strong></div>
+    ${windowChrome==='linux'||windowChrome==='windows'?'<div class="window-drag" data-tauri-drag-region></div>':''}
     <div class="tools" data-tauri-drag-region>
       ${button('sidebar','sidebar',TR('Navigation umschalten','Toggle navigation'),true)}
       ${native?folderBar():`<button data-action="source" class="location" title="${TR('Datenquelle','Data source')}">${icon('folder')}<span>${escape(source.root)}</span>${icon('chevron',14)}</button>`}
@@ -121,7 +173,7 @@ function header() {
       <button data-action="actions" class="palette" aria-label="${TR('Aktionen','Actions')}">${icon('command',15)}<span>${TR('Aktionen','Actions')}</span><kbd>${key}K</kbd></button>
       ${button('theme',document.body.classList.contains('dark')?'sun':'moon',TR('Farbschema wechseln','Toggle theme'),true)}
       ${button('inspector','panel',TR('Details umschalten','Toggle details'),true)}
-    </div>`;
+    </div>${windowControls()}`;
   if (native) bindFolderTabs();
 }
 function sidebar() {
@@ -543,8 +595,11 @@ function run(action,id) {
     case 'publish': case 'errors': case 'stash': go(action,true); break;
     case 'reset': go('all',true); break;
     case 'theme': case 'lang':
-      if (action==='theme') document.body.classList.toggle('dark');
+      if (action==='theme') {
+        document.body.classList.toggle('dark');
+      }
       else { lang=lang==='de'?'en':'de'; document.documentElement.lang=lang; }
+      updateCaptionTheme();
       if (native) {
         localStorage.setItem('theme',document.body.classList.contains('dark')?'dark':'light');
         localStorage.setItem('language',lang);
@@ -627,6 +682,12 @@ $('#top').addEventListener('input',e=>{
   query=e.target.value;
   if (narrow.matches) showInspector(false);
   render(true);
+});
+$('#top').addEventListener('click',e=>{
+  const control=e.target.closest('[data-window]');
+  if (!control) return;
+  const method=control.dataset.window;
+  window.__TAURI__.window.getCurrentWindow()[method]().catch(console.error);
 });
 document.addEventListener('keydown',e=>{
   if (e.isComposing || e.altKey) return;
@@ -891,8 +952,16 @@ async function readFolder(choose,dropId=null,tabId=null) {
 
 async function startDesktop() {
   try {
-    const [hasRoot,testing,platformMac,info]=await native.invoke('startup');
-    if (platformMac) document.body.classList.add('mac');
+    const [hasRoot,testing,chrome,info]=await native.invoke('startup');
+    windowChrome=chrome;
+    if (chrome) document.body.classList.add(chrome);
+    if (chrome==='linux') {
+      const update=()=>updateMaximized().catch(console.error);
+      window.addEventListener('resize',update);
+      bindLinuxWindowDrag();
+      update();
+    }
+    updateCaptionTheme();
     smoke=testing;
     startUpdates();
     startingDesktop=false;

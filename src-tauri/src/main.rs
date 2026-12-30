@@ -45,12 +45,15 @@ impl Workspace {
 }
 
 #[tauri::command]
-fn startup(state: State<'_, Workspace>) -> (bool, bool, bool, serde_json::Value) {
+fn startup(
+    state: State<'_, Workspace>,
+    chrome: State<'_, window::Chrome>,
+) -> (bool, bool, &'static str, serde_json::Value) {
     let explicit = state.root.lock().unwrap().is_some();
     (
         explicit,
         state.smoke,
-        cfg!(target_os = "macos"),
+        chrome.0,
         state.folders.lock().unwrap().summary(),
     )
 }
@@ -215,6 +218,8 @@ fn main() {
             ..Workspace::default()
         })
         .setup(move |app| {
+            let main = app.get_webview_window("main").unwrap();
+            app.manage(window::configure_chrome(&main));
             if smoke {
                 #[cfg(target_os = "macos")]
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -226,7 +231,6 @@ fn main() {
             } else {
                 *app.state::<Workspace>().folders.lock().unwrap() =
                     folders::Folders::load(app.path().app_config_dir().ok());
-                let main = app.get_webview_window("main").unwrap();
                 window::attach(main.clone());
                 main.show()?;
             }
@@ -234,6 +238,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             startup,
+            window::set_caption_theme,
             updates::update_info,
             updates::check_update,
             updates::install_update,

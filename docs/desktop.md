@@ -35,6 +35,10 @@ scan. The app remembers language and theme locally.
 Edit both palettes in [theme.css](../desktop/theme.css). The application
 and window icons use the [original artwork](gitmaster-flash.png).
 
+On Windows and Linux, the folder tabs, search and window buttons share a
+title bar. Drag the app icon or an empty area of the bar to move the window.
+Double-click there to maximize the window or restore its previous size.
+
 ### App updates
 
 Open **App updates** at the bottom of the sidebar or through the action palette.

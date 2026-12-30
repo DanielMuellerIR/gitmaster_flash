@@ -37,6 +37,11 @@ Farbschema bleiben lokal gespeichert. Die Paletten
 stehen in [theme.css](../desktop/theme.css). Das [Original-Icon](gitmaster-flash.png)
 liefert die Motive für die App- und Fenstericons.
 
+Unter Windows und Linux liegen Ordner-Tabs, Suche und Fensterknöpfe in
+einer gemeinsamen Titelleiste. Ziehe das Fenster am App-Symbol oder an
+einer freien Stelle der Leiste. Ein Doppelklick dort maximiert das Fenster
+oder stellt seine vorherige Größe wieder her.
+
 ### App-Updates
 
 Öffne **App-Updates** links unten oder über die Aktionssuche. Die installierte

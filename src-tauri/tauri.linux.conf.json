@@ -1,0 +1,9 @@
+{
+  "app": {
+    "windows": [{
+      "label": "main", "title": "Gitmaster Flash", "visible": false,
+      "width": 1380, "height": 850, "minWidth": 640, "minHeight": 480,
+      "decorations": false
+    }]
+  }
+}

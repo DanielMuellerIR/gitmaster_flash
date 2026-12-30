@@ -5,7 +5,33 @@ use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{DragDropEvent, Emitter, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent};
 
+#[cfg(windows)]
+mod windows;
+
 static DROP: AtomicU64 = AtomicU64::new(1);
+
+pub(super) struct Chrome(pub &'static str);
+
+pub(super) fn configure_chrome(window: &WebviewWindow) -> Chrome {
+    #[cfg(target_os = "linux")]
+    if matches!(window.is_decorated(), Ok(false)) {
+        return Chrome("linux");
+    }
+    #[cfg(windows)]
+    if windows::install(window) {
+        return Chrome("windows");
+    }
+    let _ = window;
+    Chrome(if cfg!(target_os = "macos") { "mac" } else { "" })
+}
+
+#[tauri::command]
+pub(super) fn set_caption_theme(window: WebviewWindow, dark: bool, colors: [u32; 3], german: bool) {
+    #[cfg(windows)]
+    windows::set_theme(&window, dark, colors, german);
+    #[cfg(not(windows))]
+    let _ = (window, dark, colors, german);
+}
 
 fn restore(window: &WebviewWindow) {
     let Ok(folder) = window.path().app_config_dir() else {
