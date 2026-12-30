@@ -401,11 +401,14 @@ raise SystemExit(int(os.environ.get('GMF_TEST_RC', '0')))
         with (
             patch.object(installer.sys, "platform", "linux"),
             patch.object(installer, "prerequisites"),
-            patch.object(installer.subprocess, "run", return_value=Mock(returncode=0)),
+            patch.dict(os.environ, LC_ALL="de_DE.UTF-8", LANGUAGE="de"),
+            patch.object(installer.subprocess, "run", return_value=Mock(returncode=0)) as run,
             patch.object(installer, "install") as write,
             redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(installer.main(["--shell", "bash", "--check"]), 0)
+            self.assertEqual(run.call_args.kwargs["env"]["LC_ALL"], "C.UTF-8")
+            self.assertEqual(os.environ["LC_ALL"], "de_DE.UTF-8")
         write.assert_not_called()
 
 

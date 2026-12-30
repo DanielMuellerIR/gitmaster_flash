@@ -568,7 +568,10 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError(g.t("linux_shell"))
         prerequisites(shell)
         print(g.t("linux_testing"), flush=True)
-        environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        # Mehrere CLI-Vertragstests prüfen die englische Grundausgabe. Nur
+        # den Testprozess vereinheitlichen, die Sprache des Installers erhalten.
+        environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
+                           LC_ALL="C.UTF-8", LANGUAGE="en", PYTHONUTF8="1")
         environment["PYTHONPATH"] = os.pathsep.join(
             part for part in (str(ROOT), environment.get("PYTHONPATH")) if part
         )
