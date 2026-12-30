@@ -1,6 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-use gmf_core::{Config, FileDiff, Snapshot};
+use gmf_core::{Config, Snapshot};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -61,6 +61,7 @@ async fn scan(
 ) -> Result<Option<(Snapshot, String, serde_json::Value)>, &'static str> {
     let workspace = app.state::<Workspace>();
     let _operation = workspace.begin()?;
+    workspace.cancelled.store(false, Ordering::Relaxed);
     let candidate = if let Some(id) = tab_id {
         if choose || drop_id.is_some() {
             return Err("selection");
@@ -89,11 +90,16 @@ async fn scan(
         let mut current = state.root.try_lock().map_err(|_| "busy")?;
         let root = candidate.as_ref().or(current.as_ref()).ok_or("folder")?;
         let root = root.canonicalize().map_err(|_| "folder")?;
-        state.cancelled.store(false, Ordering::Relaxed);
+        if state.cancelled.load(Ordering::Relaxed) {
+            return Err("cancelled");
+        }
         let data =
             gmf_core::scan_with_cancel(&root, &Config::load()?, &state.cancelled, |partial| {
                 let _ = progress.send(partial.clone());
             })?;
+        if state.cancelled.load(Ordering::Relaxed) {
+            return Err("cancelled");
+        }
         let key = folders::key(&root);
         let mut tabs = state.folders.lock().unwrap();
         tabs.opened(&root);
@@ -109,28 +115,6 @@ async fn scan(
 #[tauri::command]
 fn cancel_scan(state: State<'_, Workspace>) {
     state.cancelled.store(true, Ordering::Relaxed);
-}
-
-#[tauri::command]
-async fn file_diff(
-    app: AppHandle,
-    time: u64,
-    repo: usize,
-    file: usize,
-) -> Result<FileDiff, &'static str> {
-    let data = app
-        .state::<Workspace>()
-        .last
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("selection")?;
-    if data.time != u128::from(time) {
-        return Err("selection");
-    }
-    tauri::async_runtime::spawn_blocking(move || data.file_diff(repo, file))
-        .await
-        .map_err(|_| "diff")?
 }
 
 #[tauri::command]
@@ -197,7 +181,6 @@ fn main() {
             folders::change_folder_tab,
             scan,
             cancel_scan,
-            file_diff,
             repo_details,
             files::working_action,
             files::inventory_file,

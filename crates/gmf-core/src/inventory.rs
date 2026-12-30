@@ -117,11 +117,13 @@ impl Inventory {
                     || row.unknown
                     || local.unknown
                     || [local, &row].into_iter().any(|r| {
-                        r.remotes.iter().any(|m| {
-                            m.error
-                                || m.endpoint_id.is_empty()
-                                || (m.checked && !crate::status::oid(&m.tip))
-                        }) || r.branch_ids.is_none()
+                        r.branches.iter().any(|b| b.3 == "unknown")
+                            || r.remotes.iter().any(|m| {
+                                m.error
+                                    || m.endpoint_id.is_empty()
+                                    || (m.checked && !crate::status::oid(&m.tip))
+                            })
+                            || r.branch_ids.is_none()
                             || r.topology.as_ref().is_none_or(|t| {
                                 t.incomplete()
                                     || t.worktrees.iter().filter(|w| w.is_current).count() != 1

@@ -46,6 +46,38 @@ impl Git<'_> {
         self.execute(args, file, None)
     }
 
+    /// Der Ausschluss mit abschließendem Slash lässt genau die Datei stehen.
+    /// Auch ein literaler Git-Pfad allein würde bei x zusätzlich x/y auswählen.
+    pub fn path_diff(
+        &self,
+        args: &[&str],
+        path: &std::ffi::OsStr,
+    ) -> Result<(i32, Vec<u8>), &'static str> {
+        let mut cmd = self.build_command(args, None, None)?;
+        let mut exact = std::ffi::OsString::from(":(top,literal)");
+        exact.push(path);
+        let mut children = std::ffi::OsString::from(":(top,exclude,literal)");
+        children.push(path);
+        children.push("/");
+        cmd.arg(exact).arg(children);
+        run_bounded(cmd, 512 * 1024, self.timeout(), self.cancelled, false)
+    }
+
+    pub fn local_directory(&self) -> bool {
+        let Ok(raw) = self.run_git(&["rev-parse", "--absolute-git-dir"]) else {
+            return false;
+        };
+        let Some(raw) = raw.strip_suffix(b"\n") else {
+            return false;
+        };
+        let Ok(name) = crate::changes::os_path(raw) else {
+            return false;
+        };
+        Path::new(name)
+            .canonicalize()
+            .is_ok_and(|dir| dir == self.path.join(".git"))
+    }
+
     /// Für den Ergebnisbericht nur den Arbeitsschritt und den Ausgang übernehmen.
     /// Die Originalausgabe (auch im Fehlerfall) darf keine URL ins Protokoll tragen.
     pub fn run_git_logged(
@@ -67,6 +99,20 @@ impl Git<'_> {
             return Err("git");
         }
         let limit = if file.is_some() { 512 * 1024 } else { LIMIT };
+        let cmd = self.build_command(args, file, target.as_ref())?;
+        run_bounded(cmd, limit, self.timeout(), self.cancelled, target.is_some())
+    }
+
+    fn timeout(&self) -> Duration {
+        Duration::from_secs(self.config.git_timeout.clamp(1, 120))
+    }
+
+    fn build_command(
+        &self,
+        args: &[&str],
+        file: Option<&std::ffi::OsStr>,
+        target: Option<&WriteTarget<'_>>,
+    ) -> Result<Command, &'static str> {
         let mut cmd = Command::new("git");
         cmd.arg("-C")
             .arg(self.path)
@@ -102,18 +148,12 @@ impl Git<'_> {
             .env("GIT_NO_REPLACE_OBJECTS", "1")
             .env("LC_ALL", "C");
         if let Some(WriteTarget::Local { index, input }) = target {
-            if let Some(path) = index {
-                // Git für Windows erwartet in GIT_INDEX_FILE einen Laufwerks-
-                // oder UNC-Pfad, keinen Win32-Gerätepfad aus canonicalize().
+            // Nie auf ein übergeordnetes Repo ausweichen, auch wenn .git seit
+            // der Freigabe verschwunden ist. Lokale Aktionen binden beide Pfade.
+            cmd.env("GIT_DIR", ".git").env("GIT_WORK_TREE", ".");
+            if let Some(path) = *index {
                 #[cfg(windows)]
-                let path = {
-                    let raw = path.to_str().ok_or("path")?;
-                    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
-                        format!("//{unc}").replace('\\', "/")
-                    } else {
-                        raw.trim_start_matches(r"\\?\").replace('\\', "/")
-                    }
-                };
+                let path = windows_git_path(path.to_str().ok_or("path")?);
                 cmd.env("GIT_INDEX_FILE", path);
             }
             if !input.is_empty() {
@@ -158,11 +198,7 @@ impl Git<'_> {
                 ]);
             if let Some(path) = t.objects {
                 #[cfg(windows)]
-                let path = path
-                    .to_str()
-                    .ok_or("path")?
-                    .trim_start_matches(r"\\?\")
-                    .replace('\\', "/");
+                let path = windows_git_path(path.to_str().ok_or("path")?);
                 cmd.env("GIT_OBJECT_DIRECTORY", path);
             }
             if !t.helper.is_empty() {
@@ -174,14 +210,103 @@ impl Git<'_> {
             cmd.arg(path);
         }
 
-        run_bounded(
-            cmd,
-            limit,
-            Duration::from_secs(self.config.git_timeout.clamp(1, 120)),
-            self.cancelled,
-            target.is_some(),
-        )
+        Ok(cmd)
     }
+
+    /// Die Transaktion hält HEAD und den aktuellen Branch vom Abgleich bis
+    /// zum Abschluss des Checkouts gesperrt. Kein Rollback fremder Dateien.
+    pub fn update_head_logged(
+        &self,
+        hooks: &str,
+        old: &str,
+        new: &str,
+        checkout: impl FnOnce() -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        use std::io::{BufRead, BufReader};
+        let mut cmd = self.build_command(
+            &[
+                "-c",
+                hooks,
+                "update-ref",
+                "-m",
+                "pull: fast-forward",
+                "--stdin",
+            ],
+            None,
+            Some(&WriteTarget::Local {
+                index: None,
+                input: &[],
+            }),
+        )?;
+        cmd.stdin(Stdio::piped());
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x08000000);
+        let mut child = cmd.spawn().map_err(|_| "git")?;
+        #[cfg(windows)]
+        let _job = own_job(&mut child).map_err(|_| "git")?;
+        let mut input = child.stdin.take().unwrap();
+        let pipe = child.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(pipe.take(1024))
+                .lines()
+                .map_while(Result::ok)
+            {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let ack = |expected: &str| rx.recv_timeout(self.timeout()).is_ok_and(|s| s == expected);
+        let result = (|| {
+            // HEAD bewusst dereferenzieren. Erst nach prepare erneut prüfen,
+            // dass wir wirklich den zuvor freigegebenen Branch gesperrt haben.
+            writeln!(input, "start\nupdate HEAD {new} {old}\nprepare").map_err(|_| "git")?;
+            if !ack("start: ok") || !ack("prepare: ok") {
+                return Err("locked");
+            }
+            checkout()?;
+            writeln!(input, "commit").map_err(|_| "uncertain")?;
+            if !ack("commit: ok") {
+                return Err("uncertain");
+            }
+            Ok(())
+        })();
+        // Ohne commit verwirft Git die vorbereitete Transaktion bei EOF.
+        drop(input);
+        let status = match child.wait_timeout(self.timeout()) {
+            Ok(Some(s)) => s,
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("uncertain");
+            }
+        };
+        result?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("uncertain")
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn windows_git_path(raw: &str) -> String {
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        format!("//{unc}").replace('\\', "/")
+    } else {
+        raw.trim_start_matches(r"\\?\").replace('\\', "/")
+    }
+}
+
+#[test]
+fn paths_for_git_keep_absolute_network_roots() {
+    assert_eq!(
+        windows_git_path(r"\\?\UNC\server\share\a"),
+        "//server/share/a"
+    );
+    assert_eq!(windows_git_path(r"\\?\C:\src\a"), "C:/src/a");
 }
 
 pub(crate) fn run_bounded(

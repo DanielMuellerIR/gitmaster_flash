@@ -108,7 +108,7 @@ fn matches_view(repo: &Repo, view: View) -> bool {
 
 fn comparison(repo: &Repo, test: impl Fn(&Remote) -> bool, public: bool, de: bool) -> String {
     let mut list = repo.remotes.iter().filter(|r| test(r));
-    if repo.unknown {
+    if repo.unknown || (repo.access && repo.remotes.is_empty()) {
         return "?".into();
     }
     let Some(remote) = list.next() else {

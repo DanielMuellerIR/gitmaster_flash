@@ -142,6 +142,9 @@ const REFS: &[&str] = &[
 ];
 
 pub fn inspect(git: &Git, repo: &mut Repo) -> Result<(), ()> {
+    if repo.grafts {
+        return Err(());
+    }
     let config = settings(git)?;
     let entries = targets(&config)?;
     let sync = git

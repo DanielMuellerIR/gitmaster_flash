@@ -102,6 +102,10 @@ raise SystemExit(int(os.environ.get('GMF_TEST_RC', '0')))
 
     def test_bash_alias_after_substitution_or_assignment_is_recognized(self):
         for content in (
+            b'echo "\\${"\nalias source=echo\n',
+            b'echo "\\$("; alias source=echo\n',
+            b"echo $'can\\'t;'; alias source=echo\n",
+            b'x=\\${literal; alias source=echo\n',
             b'x="$(printf \'%s\' " #")"; alias source=echo\n',
             b"\\alias gmf=echo\n",
             b"FOO=1 alias gmf=echo\n",

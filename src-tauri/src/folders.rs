@@ -98,6 +98,29 @@ impl Folders {
             .ok_or("selection")
     }
 
+    // Die Sperre gilt einer stabilen Nachbardatei, denn persist ersetzt
+    // folders.json. Jede Instanz wendet nur ihre Änderung auf den letzten Stand an.
+    fn reload_locked(&mut self) -> std::io::Result<Option<fs::File>> {
+        let Some(file) = &self.file else {
+            return Ok(None);
+        };
+        let dir = file.parent().unwrap();
+        fs::create_dir_all(dir)?;
+        let guard = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(dir.join("folders.lock"))?;
+        guard.lock()?;
+        let current = Self::load(Some(dir.to_owned()));
+        if current.unsaved {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        self.paths = current.paths;
+        Ok(Some(guard))
+    }
+
     fn save(&self) -> std::io::Result<()> {
         // Tests arbeiten ausschließlich im Speicher oder in einem eigenen TempDir.
         let Some(file) = &self.file else {
@@ -116,13 +139,17 @@ impl Folders {
         if self.paths.iter().any(|p| p == root) {
             return;
         }
-        self.paths.push(root.to_owned());
+        let locked = self.reload_locked();
+        if !self.paths.iter().any(|p| p == root) {
+            self.paths.push(root.to_owned());
+        }
         if self.file.is_some() {
-            self.unsaved = self.save().is_err();
+            self.unsaved = locked.is_err() || self.save().is_err();
         }
     }
 
     fn change(&mut self, id: &str, position: Option<usize>) -> Result<PathBuf, &'static str> {
+        let locked = self.reload_locked();
         let i = self
             .paths
             .iter()
@@ -136,7 +163,7 @@ impl Folders {
             self.paths.insert(j, path.clone());
         }
         if self.file.is_some() {
-            self.unsaved = self.save().is_err();
+            self.unsaved = locked.is_err() || self.save().is_err();
         }
         Ok(path)
     }
@@ -200,6 +227,27 @@ mod tests {
         assert_eq!(load().paths, std::slice::from_ref(&a));
         tabs.change(&key(&a), None).unwrap();
         assert!(load().paths.is_empty());
+    }
+
+    #[test]
+    fn concurrent_instances_merge_open_move_and_remove() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().canonicalize().unwrap();
+        let load = || Folders::load(Some(dir.clone()));
+        let mut a = load();
+        let mut b = load();
+        let one = dir.join("one");
+        let two = dir.join("two");
+        let three = dir.join("three");
+        a.opened(&one);
+        b.opened(&two);
+        assert_eq!(load().paths, [one.clone(), two.clone()]);
+        a.opened(&three);
+        b.change(&key(&two), Some(0)).unwrap();
+        assert_eq!(load().paths, [two.clone(), one.clone(), three.clone()]);
+        a.change(&key(&one), None).unwrap();
+        b.opened(&dir);
+        assert_eq!(load().paths, [two, three, dir.clone()]);
     }
 
     #[test]

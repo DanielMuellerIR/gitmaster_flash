@@ -74,7 +74,7 @@ impl Viewer {
         self.rows = if text.is_empty() {
             vec![Line::from(empty).fg(Color::DarkGray)]
         } else {
-            text.lines()
+            text.split_terminator('\n')
                 .map(|line| {
                     let row = Line::from(terminal_text(line));
                     match line.as_bytes().first() {
@@ -134,7 +134,7 @@ fn terminal_text(input: &str) -> String {
     let mut output = String::new();
     for c in input.chars() {
         match c {
-            '\t' => output.push_str("    "),
+            '\\' => output.push_str("\\\\"),
             '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => output.extend(c.escape_default()),
             c if c.is_control() => output.extend(c.escape_default()),
             c => output.push(c),
@@ -145,7 +145,9 @@ fn terminal_text(input: &str) -> String {
 
 #[test]
 fn diff_text_cannot_send_terminal_commands() {
-    assert_eq!(terminal_text("+\x1b[2J\tok"), "+\\u{1b}[2J    ok");
+    assert_eq!(terminal_text("+\x1b[2J\tok"), "+\\u{1b}[2J\\tok");
+    assert_ne!(terminal_text("\t"), terminal_text("    "));
+    assert_ne!(terminal_text("\r"), terminal_text(r"\r"));
 }
 
 // Die Auswahl enthält ausschließlich explizit angekreuzte Vormerkungen und
@@ -275,7 +277,7 @@ pub fn edit(
                     "{} · {} · {}",
                     view.data.name, view.data.branch, f.name
                 )];
-                lines.extend(preview.text.lines().map(terminal_text));
+                lines.extend(preview.text.split_terminator('\n').map(terminal_text));
                 if prompt(term, title, &lines, Some(if stage { "+" } else { "-" }), de)?.is_none() {
                     continue;
                 }

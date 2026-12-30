@@ -88,6 +88,8 @@ pub struct Repo {
     pub modules: usize,
     pub access: bool,
     pub unknown: bool,
+    #[serde(skip)]
+    grafts: bool,
     pub publish: bool,
     pub review: bool,
     pub files: Vec<(char, String)>,
@@ -312,6 +314,11 @@ pub fn scan_with_cancel(
             repo.remotes.clear();
             repo.branches.clear();
             repo.branch_ids.clear();
+            repo.other_branches = 0;
+            repo.uncovered_commits.clear();
+            repo.destination = None;
+            repo.publish = false;
+            repo.review = true;
             repo.access = true;
             return;
         }
@@ -336,61 +343,4 @@ pub fn scan_with_cancel(
     data.phase = "complete";
     data.elapsed_ms = started.elapsed().as_millis();
     Ok(data)
-}
-
-#[derive(Serialize)]
-pub struct FileDiff {
-    pub staged: String,
-    pub unstaged: String,
-}
-
-impl Snapshot {
-    /// Nur eine Datei aus dieser Messung zulassen. Rohpfade bleiben im Kern.
-    pub fn file_diff(&self, repo: usize, file: usize) -> Result<FileDiff, &'static str> {
-        let row = self.repos.get(repo).ok_or("selection")?;
-        let path = row.raw_files.get(file).ok_or("selection")?;
-        if row.unknown {
-            return Err("unknown");
-        }
-        if row.files.get(file).ok_or("selection")?.0 == 'U' {
-            return Err("untracked");
-        }
-        #[cfg(unix)]
-        let file = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path);
-        #[cfg(windows)]
-        let file = std::ffi::OsStr::new(std::str::from_utf8(path).map_err(|_| "path")?);
-        let git = Git {
-            path: &row.path,
-            config: &Config::load()?,
-            cancelled: &AtomicBool::new(false),
-        };
-        let read = |staged| {
-            let mut args = vec![
-                "--literal-pathspecs",
-                "diff",
-                "--no-color",
-                "--no-textconv",
-                "--no-ext-diff",
-                "--no-renames",
-                "--submodule=short",
-                "--ignore-submodules=none",
-            ];
-            if staged {
-                args.push("--cached");
-            }
-            args.push("--");
-            let (code, bytes) = git.command(&args, Some(file))?;
-            if code != 0 {
-                return Err("diff");
-            }
-            if bytes.iter().filter(|b| **b == b'\n').count() > 4000 {
-                return Err("large");
-            }
-            Ok(String::from_utf8_lossy(&bytes).into_owned())
-        };
-        Ok(FileDiff {
-            staged: read(true)?,
-            unstaged: read(false)?,
-        })
-    }
 }

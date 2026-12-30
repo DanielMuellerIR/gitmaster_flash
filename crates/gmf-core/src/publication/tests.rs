@@ -451,6 +451,18 @@ fn merge_preview_separates_remote_files_from_outgoing_deletions() {
 
 #[test]
 fn sync_targets_reject_ambiguous_credentials_and_local_commands() {
+    for url in [
+        "alice@example.org:org/repo",
+        "bob@example.org:/org/repo",
+        "ssh://alice@example.org/org/repo",
+    ] {
+        assert_eq!(
+            Destination::server(url, "origin", "id", "spec", false)
+                .unwrap()
+                .project,
+            url
+        );
+    }
     for s in [
         "https://user:token@example.org/a",
         "ssh://bad:pass@server/project",
@@ -520,6 +532,17 @@ fn sync_fetch_and_fast_forward_are_separate_and_pin_the_reviewed_tip() {
     assert_eq!(git(&f.repo, &["rev-parse", "HEAD"]), f.base);
     assert!(!f.repo.join(".git/HEAD.lock").exists());
     fs::remove_file(ignored).unwrap();
+    for lock in [".git/refs/heads/main.lock", ".git/HEAD.lock"] {
+        let ready = prepare("pull");
+        let index = git(&f.repo, &["write-tree"]);
+        fs::write(f.repo.join(lock), "other").unwrap();
+        assert!(ready.execute().is_err());
+        assert_eq!(git(&f.repo, &["rev-parse", "HEAD"]), f.base);
+        assert_eq!(git(&f.repo, &["write-tree"]), index);
+        assert!(git(&f.repo, &["status", "--porcelain"]).is_empty());
+        assert_eq!(fs::read_to_string(f.repo.join(lock)).unwrap(), "other");
+        fs::remove_file(f.repo.join(lock)).unwrap();
+    }
     assert_eq!(prepare("pull").execute(), Ok("pulled"));
     assert_eq!(git(&f.repo, &["rev-parse", "HEAD"]), f.head);
 }

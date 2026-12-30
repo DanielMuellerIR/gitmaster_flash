@@ -280,6 +280,7 @@ impl Ticket {
         // und keine aus dem Repo steuerbare Transportumleitung zulassen.
         let dir = self.path.join(".git");
         if self.path.canonicalize().ok().as_ref() != Some(&self.path)
+            || !git.local_directory()
             || !dir.is_dir()
             || dir.is_symlink()
             || dir.join("objects").is_symlink()

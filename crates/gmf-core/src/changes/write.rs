@@ -7,6 +7,9 @@ struct IndexLock(PathBuf);
 
 impl IndexLock {
     fn acquire(git: &Git) -> Result<Self> {
+        if !git.local_directory() {
+            return Err("unsupported");
+        }
         let path = git.path.join(".git/index.lock");
         fs::OpenOptions::new()
             .write(true)
@@ -264,12 +267,21 @@ impl Changes {
             &self.head
         };
         local(git, index, &["read-tree", base], &[])?;
+        // Bei einer Löschung fehlt der neue Eintrag. Den alten Modus deshalb
+        // am unveränderten HEAD-Index prüfen, auch bei Pfadwechseln.
+        let original = parse_index(&local(
+            git,
+            index,
+            &["ls-files", "-v", "--stage", "-z"],
+            &[],
+        )?)?;
         let mut input = Vec::new();
         // Löschungen vor neuen Dateien einspielen, auch bei Datei/Ordner-Wechseln.
         for add in [false, true] {
             for item in selected {
                 let record = self.index.get(&item.raw);
                 if add == record.is_some() {
+                    safe_mode(original.get(&item.raw))?;
                     safe_mode(record)?;
                     write_data(&mut input, &item.raw, record, zero);
                 }

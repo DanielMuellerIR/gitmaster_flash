@@ -128,6 +128,7 @@ pub(crate) fn supported(git: &Git, row: &Repo) -> Result<()> {
     }
     let dir = git.path.join(".git");
     if git.path.canonicalize().ok().as_deref() != Some(git.path)
+        || !git.local_directory()
         || !dir.is_dir()
         || dir.is_symlink()
         || dir.join("commondir").exists()
@@ -315,7 +316,18 @@ impl Change {
         let name = os_path(&self.raw)?;
         let path = self.resolve(git.path)?;
         let meta = match fs::symlink_metadata(&path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Ok(m) if m.is_dir() => {
+                return Ok(Working {
+                    oid: String::new(),
+                    executable: false,
+                });
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
                 return Ok(Working {
                     oid: String::new(),
                     executable: false,
@@ -371,7 +383,6 @@ impl Changes {
                     && !total
                 || total && self.head.is_empty());
         let mut args = vec![
-            "--literal-pathspecs",
             "diff",
             "--no-color",
             "--no-textconv",
@@ -380,8 +391,41 @@ impl Changes {
             "--submodule=short",
             "--ignore-submodules=none",
         ];
-        if new_file {
+        let name = os_path(&entry.raw)?;
+        let (code, bytes) = if new_file {
             args.extend(["--no-index", "--", "/dev/null"]);
+            // Selbst nach -- hat der einzelne Bindestrich die Bedeutung stdin.
+            let file = Path::new(".").join(name);
+            git.command(&args, Some(file.as_os_str()))?
+        } else if total
+            && entry.staged
+            && entry.unstaged
+            && !self.index.contains_key(&entry.raw)
+            && self.blocked.is_none()
+            && working.as_ref().is_some_and(|w| !w.oid.is_empty())
+        {
+            // Nach rm --cached ignoriert diff HEAD die Arbeitsdatei. Git
+            // stattdessen den exakten Blob und den Arbeitsdateipfad geben.
+            let (rc, tree) = git.command(
+                &["--literal-pathspecs", "ls-tree", "-z", &self.head, "--"],
+                Some(name),
+            )?;
+            let tab = tree.iter().position(|b| *b == b'\t').ok_or("diff")?;
+            if rc != 0 || tree[tab + 1..].strip_suffix(b"\0") != Some(entry.raw.as_slice()) {
+                return Err("diff");
+            }
+            let mut fields = tree[..tab].split(|b| *b == b' ');
+            let mode = fields.next();
+            if !matches!(mode, Some(b"100644" | b"100755")) || fields.next() != Some(b"blob") {
+                return Err("path");
+            }
+            let oid = std::str::from_utf8(fields.next().ok_or("diff")?).map_err(|_| "diff")?;
+            if !status::oid(oid) {
+                return Err("diff");
+            }
+            args.insert(0, "--literal-pathspecs");
+            args.extend([oid, "--"]);
+            git.command(&args, Some(name))?
         } else {
             if staged {
                 args.push("--cached");
@@ -390,8 +434,8 @@ impl Changes {
                 args.push(&self.head);
             }
             args.push("--");
-        }
-        let (code, bytes) = git.command(&args, Some(os_path(&entry.raw)?))?;
+            git.path_diff(&args, name)?
+        };
         if code != 0 && !(new_file && code == 1) {
             return Err("diff");
         }

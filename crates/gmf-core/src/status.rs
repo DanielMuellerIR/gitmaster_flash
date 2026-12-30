@@ -6,6 +6,22 @@ pub fn inspect(git: &Git, repo: &mut Repo) -> Result<(), ()> {
 }
 
 pub fn inspect_files(git: &Git, repo: &mut Repo, separate_renames: bool) -> Result<(), ()> {
+    // Ein kaputtes .git darf Git nicht unbemerkt zum Elternrepo führen.
+    // Der Git-Pfad für Grafts verweist auch bei Worktrees ins gemeinsame Repo.
+    let actual = git.run_git(&[
+        "rev-parse",
+        "--show-prefix",
+        "--is-inside-work-tree",
+        "--path-format=absolute",
+        "--git-path",
+        "info/grafts",
+    ])?;
+    let raw = actual
+        .strip_prefix(b"\ntrue\n")
+        .and_then(|b| b.strip_suffix(b"\n"))
+        .ok_or(())?;
+    let grafts = super::changes::os_path(raw).map_err(|_| ())?;
+    repo.grafts = std::path::Path::new(grafts).try_exists().map_err(|_| ())?;
     let mut args = vec![
         "status",
         "--porcelain=v2",

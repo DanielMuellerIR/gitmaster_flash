@@ -62,7 +62,9 @@ impl Destination {
         Some(Self {
             name: name.into(),
             url: url.into(),
-            project: format!("{host}/{path}"),
+            // Bereits validiert. Konto und Trennung durch ":" oder "/" sind
+            // bei SSH Teil der Zielidentität. HTTPS erlaubt keine Nutzerdaten.
+            project: url.to_owned(),
             base: base.into(),
             spec: spec.into(),
             explicit_push,

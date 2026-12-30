@@ -151,131 +151,89 @@ def managed_block(original: bytes, *allowed: bytes) -> bytes | None:
     raise ValueError(g.t("linux_registration_conflict"))
 
 
-def active_lines(content: bytes, shell: str = "bash") -> bytes:
-    """Kommentare entfernen und echte Zeilenfortsetzungen pro Shell verbinden."""
-    logical: list[bytes] = []
-    pending = bytearray()
-    quote: bytes | None = None
-    substitutions: list[tuple[bytes, bytes | None]] = []
-    token_start = True
-    continuation = False
-    for raw_line in content.splitlines():
-        if not pending and quote is None and raw_line.lstrip().startswith(b"#"):
-            continue
-        escaped = False
-        if quote is None and not continuation:
-            token_start = True
-        cut = len(raw_line)
+class ShellSource:
+    """Aktiver Text und gleich lange Trennermaske mit gemeinsamen Quote-Grenzen."""
+
+    def __init__(self, content: bytes, shell: str):
+        self.shell = shell
+        self.quotes: dict[int, tuple[int, bool]] = {}
+        text = bytearray()
+        mask = bytearray()
+        # Eine Substitution hat eigene Quote-Regeln. Beim Schließen gilt
+        # wieder der Kontext vor dem öffnenden Zeichen.
+        stack: list[tuple[int, bytes, int, bool]] = []
+        quote = b""
+        start = 0
+        dynamic = False
+        token_start = True
         i = 0
-        while i < len(raw_line):
-            ch = raw_line[i : i + 1]
-            if shell != "fish" and not escaped and quote in (None, b'"') and ch == b"`":
-                if substitutions and substitutions[-1][0] == ch:
-                    _, quote = substitutions.pop()
+        content = content.replace(b"\r\n", b"\n")
+        while i < len(content):
+            ch = content[i : i + 1]
+            pair = content[i : i + 2]
+            if ch == b"\\" and (quote != b"'" or shell == "fish"):
+                if pair == b"\\\n" and (not quote or (quote == b'"' and shell != "fish")):
+                    i += 2
+                    continue
+                text.extend(pair)
+                hidden = len(pair) == 2 and pair[1:] in b";(){}&|\n"
+                mask.extend(b"x" * len(pair) if stack else b"\\x" if hidden else pair)
+                token_start = False
+                i += 2
+                continue
+            if not quote and ch == b"#" and token_start:
+                end = content.find(b"\n", i)
+                i = end if end >= 0 else len(content)
+                continue
+            pos = len(text)
+            if not quote and shell != "fish" and pair == b"$'":
+                quote, start, dynamic = pair, pos, False
+                text.extend(pair)
+                mask.extend(b"xx" if stack else pair)
+                token_start = False
+                i += 2
+                continue
+            if shell != "fish" and quote in (b"", b'"') and (
+                pair in (b"${", b"$(") or ch == b"`"
+            ):
+                if ch == b"`" and not quote and stack and stack[-1][0] == ord("`"):
+                    _, quote, start, dynamic = stack.pop()
                     token_start = False
                 else:
-                    substitutions.append((ch, quote))
-                    quote = None
-                    token_start = True
-                i += 1
+                    closer = {b"${": ord("}"), b"$(": ord(")")}.get(pair, ord("`"))
+                    stack.append((closer, quote, start, True))
+                    quote = b""
+                    token_start = pair != b"${"
+                part = ch if ch == b"`" else pair
+                text.extend(part)
+                mask.extend(b"x" * len(part))
+                i += len(part)
                 continue
-            if (
-                shell != "fish"
-                and quote in (None, b'"')
-                and not escaped
-                and raw_line[i : i + 2] == b"$("
-            ):
-                # Die innere Befehlszeile hat eigene Quotes und Kommentare.
-                substitutions.append((b")", quote))
-                quote = None
-                token_start = True
-                i += 2
-                continue
-            if quote == b"'":
-                if shell == "fish" and escaped:
-                    escaped = False
-                elif shell == "fish" and ch == b"\\":
-                    escaped = True
-                elif ch == b"'":
-                    quote = None
-                    token_start = False
-                i += 1
-                continue
-            if quote == b'"':
-                if escaped:
-                    escaped = False
-                elif ch == b"\\":
-                    escaped = True
-                elif ch == b'"':
-                    quote = None
-                    token_start = False
-                i += 1
-                continue
-            if quote == b"$'":
-                if escaped:
-                    escaped = False
-                elif ch == b"\\":
-                    escaped = True
-                elif ch == b"'":
-                    quote = None
-                    token_start = False
-                i += 1
-                continue
-            if escaped:
-                escaped = False
+            text.extend(ch)
+            if quote:
+                if ch == quote[-1:]:
+                    self.quotes[start] = (len(text), dynamic)
+                    quote = b""
+                token_start = False
+            elif ch in (b"'", b'"'):
+                quote, start, dynamic = ch, pos, False
+                token_start = False
+            elif stack and ch[0] == stack[-1][0]:
+                _, quote, start, dynamic = stack.pop()
+                mask.extend(b"x")
                 token_start = False
                 i += 1
                 continue
-            if shell != "fish" and ch == b"$" and raw_line[i + 1 : i + 2] == b"'":
-                quote = b"$'"
-                token_start = False
-                i += 2
-                continue
-            if ch == b"\\":
-                escaped = True
-                i += 1
-                continue
-            if ch == b"'":
-                quote = b"'"
-                token_start = False
-                i += 1
-                continue
-            if ch == b'"':
-                quote = b'"'
-                token_start = False
-                i += 1
-                continue
-            if ch == b"#" and token_start:
-                cut = i
-                break
-            if substitutions and substitutions[-1][0] == ch == b")":
-                _, quote = substitutions.pop()
-                token_start = False
             else:
-                if substitutions and ch == b"(":
-                    substitutions.append((b")", None))
-                token_start = ch in b" \t;|&()"
+                if stack and ch == b"(":
+                    stack.append((ord(")"), quote, start, dynamic))
+                token_start = ch in b" \t\n;|&()"
+            mask.extend(b"x" if stack or (quote and ch in b";(){}&|\n") else ch)
             i += 1
-        # Zeilenfortsetzungen gelten nicht in Kommentaren oder einfachen/ANSI-C-Quotes;
-        # in fish ebenfalls nicht innerhalb doppelter Quotes.
-        continuation = escaped and (quote is None or (quote == b'"' and shell != "fish"))
-        if continuation:
-            pending.extend(raw_line[: cut - 1])
-            continue
-        pending.extend(raw_line[:cut])
-        if quote is not None or substitutions:
-            # Quotes und Kommandoersetzungen können über mehrere Zeilen laufen.
-            pending.append(10)
-            continue
-        logical.append(bytes(pending))
-        pending.clear()
-        quote = None
-        token_start = True
-    if substitutions:
-        raise ValueError(g.t("install_unclosed_substitution"))
-    if pending:
-        logical.append(bytes(pending))
-    return b"\n".join(logical)
+        if stack or quote:
+            raise ValueError(g.t("install_unclosed_substitution"))
+        self.content = bytes(text)
+        self.boundaries = bytes(mask)
 
 
 STARTUP_COMMAND = (
@@ -310,20 +268,16 @@ def check_definitions(content: bytes) -> None:
         raise ValueError(g.t("linux_registration_conflict"))
 
 
-def _parse_alias_words(content: bytes, pos: int, shell: str) -> tuple[list[str], int]:
-    """Liest Alias-Argumente bis zum nächsten Kommandotrenner oder bricht konservativ ab."""
+def _parse_alias_words(source: ShellSource, pos: int, stop: int | None = None) -> tuple[list[str], int]:
+    """Dekodiert nur statische Aliaswörter an den schon ermittelten Positionen."""
+    content = source.content
+    shell = source.shell
     words: list[str] = []
-    length = len(content)
+    length = len(content) if stop is None else stop
     while pos < length:
         while pos < length and content[pos : pos + 1] in b" \t":
             pos += 1
-        if pos >= length:
-            break
-        ch = content[pos : pos + 1]
-        if ch == b"#":
-            newline = content.find(b"\n", pos)
-            return words, length if newline == -1 else newline + 1
-        if ch in b"\n;|&)":
+        if pos >= length or content[pos] in b"\n;|&)":
             break
         word = bytearray()
         while pos < length:
@@ -331,70 +285,22 @@ def _parse_alias_words(content: bytes, pos: int, shell: str) -> tuple[list[str],
             if ch in b" \t\n;|&)":
                 break
             if ch in b"(`":
-                # Kommandoersetzung oder Subshell-Syntax wird ohne Ausführung
-                # nicht ausgewertet; konservativ als Konflikt behandeln.
                 raise ValueError(g.t("linux_registration_conflict"))
-            if ch == b"$" and content[pos + 1 : pos + 2] == b"'":
-                # Ein statisch erkennbarer Aliasname steht bereits links vom =.
-                # Den ANSI-C-Wert überspringen, ohne Escapes auswerten zu müssen.
-                if not re.match(rb"[A-Za-z0-9_.-]+=", word):
+            if pos in source.quotes:
+                end, dynamic = source.quotes[pos]
+                if end > length or dynamic:
                     raise ValueError(g.t("linux_registration_conflict"))
-                pos += 2
-                while pos < length and content[pos : pos + 1] != b"'":
-                    pos += 2 if content[pos : pos + 1] == b"\\" else 1
-                if pos >= length:
-                    raise ValueError(g.t("linux_registration_conflict"))
-                pos += 1
-                continue
-            if ch == b"'":
-                pos += 1
-                closed = False
-                while pos < length:
-                    c = content[pos : pos + 1]
-                    if shell == "fish" and c == b"\\" and pos + 1 < length:
-                        nxt = content[pos + 1 : pos + 2]
-                        if nxt in b"'\\":
-                            word.extend(nxt)
-                            pos += 2
-                            continue
-                    if c == b"'":
-                        pos += 1
-                        closed = True
-                        break
-                    word.extend(c)
-                    pos += 1
-                if not closed:
-                    raise ValueError(g.t("linux_registration_conflict"))
-                continue
-            if ch == b'"':
-                pos += 1
-                closed = False
-                while pos < length:
-                    c = content[pos : pos + 1]
-                    if c == b"\\":
-                        if pos + 1 >= length:
-                            raise ValueError(g.t("linux_registration_conflict"))
-                        nxt = content[pos + 1 : pos + 2]
-                        if shell == "fish":
-                            word.extend(nxt if nxt in b'"\\$' else b"\\" + nxt)
-                        else:
-                            word.extend(nxt if nxt in b'"\\$`' else b"\\" + nxt)
-                        pos += 2
-                        continue
-                    if shell != "fish" and (
-                        (c == b"$" and content[pos + 1 : pos + 2] == b"(") or c == b"`"
-                    ):
-                        # Verschachtelte Quotes innerhalb von "$(...)" / "`...`"
-                        # könnten nachfolgende Alias-Definitionen verdecken.
+                body = content[pos + 1 : end - 1]
+                if ch == b"$":
+                    # Nur ein schon bekannter Aliasname darf einen ANSI-C-Wert haben.
+                    if not re.match(rb"[A-Za-z0-9_.-]+=", word):
                         raise ValueError(g.t("linux_registration_conflict"))
-                    if c == b'"':
-                        pos += 1
-                        closed = True
-                        break
-                    word.extend(c)
-                    pos += 1
-                if not closed:
-                    raise ValueError(g.t("linux_registration_conflict"))
+                elif ch == b"'":
+                    word.extend(re.sub(rb"\\(['\\])", rb"\1", body) if shell == "fish" else body)
+                else:
+                    specials = rb'\\(["\\$])' if shell == "fish" else rb'\\(["\\$`])'
+                    word.extend(re.sub(specials, rb"\1", body))
+                pos = end
                 continue
             if ch == b"\\":
                 if pos + 1 >= length:
@@ -408,56 +314,10 @@ def _parse_alias_words(content: bytes, pos: int, shell: str) -> tuple[list[str],
     return words, pos
 
 
-def _command_boundaries(content: bytes, shell: str) -> bytes:
-    """Maskiert zitierte Trenner positionsgetreu für die Suche nach Alias-Befehlen."""
-    masked = bytearray(content)
-    quote = None
-    substitutions: list[tuple[int, int | None]] = []
-    escaped = False
-    for i, char in enumerate(content):
-        if escaped:
-            escaped = False
-            if char in b";(){}&|\n":
-                masked[i] = ord("x")
-            continue
-        if char == ord("\\") and (quote != ord("'") or shell == "fish"):
-            escaped = True
-            continue
-        if quote != ord("'") and shell != "fish" and char == ord("`"):
-            if substitutions and substitutions[-1][0] == char:
-                _, quote = substitutions.pop()
-            else:
-                substitutions.append((char, quote))
-                quote = None
-            masked[i] = ord("x")
-            continue
-        if (
-            quote != ord("'")
-            and shell != "fish"
-            and i
-            and content[i - 1 : i] == b"$"
-            and char in b"({"
-        ):
-            substitutions.append((ord(")") if char == ord("(") else ord("}"), quote))
-            quote = None
-        elif substitutions and quote is None and char == substitutions[-1][0]:
-            _, quote = substitutions.pop()
-            masked[i] = ord("x")
-            continue
-        elif substitutions and quote is None and char == ord("("):
-            substitutions.append((ord(")"), None))
-        elif char in b"'\"":
-            if quote is None:
-                quote = char
-            elif quote == char:
-                quote = None
-        if substitutions or (quote and char in b";(){}&|\n"):
-            masked[i] = ord("x")
-    return bytes(masked)
-
-
-def check_alias_definitions(content: bytes, shell: str) -> None:
-    boundaries = _command_boundaries(content, shell)
+def check_alias_definitions(content: bytes, shell: str, source: ShellSource | None = None) -> None:
+    source = source or ShellSource(content, shell)
+    content = source.content
+    boundaries = source.boundaries
     cursor = 0
     while cursor < len(content):
         alias = _ALIAS_COMMAND_RE.search(boundaries, cursor)
@@ -467,10 +327,10 @@ def check_alias_definitions(content: bytes, shell: str) -> None:
         candidate = content[alias.start("command") : cursor]
         if candidate.translate(None, b"'\"\\") != b"alias":
             continue
-        command, _ = _parse_alias_words(candidate, 0, shell)
+        command, _ = _parse_alias_words(source, alias.start("command"), cursor)
         if command != ["alias"]:
             continue
-        words, cursor = _parse_alias_words(content, cursor, shell)
+        words, cursor = _parse_alias_words(source, cursor)
         positional: list[str] = []
         options_done = False
         for word in words:
@@ -500,14 +360,15 @@ def check_errexit(content: bytes, shell: str) -> None:
 
 
 def check_bashrc(content: bytes, installed_block: bytes | None) -> None:
-    active = active_lines(
+    source = ShellSource(
         content.replace(installed_block, b"") if installed_block else content,
         "bash",
     )
+    active = source.content
     if b"<<" in active:
         raise ValueError(g.t("linux_complex_rc"))
     check_definitions(active)
-    check_alias_definitions(active, "bash")
+    check_alias_definitions(active, "bash", source)
     check_errexit(active, "bash")
     if re.search(rb"(?m)^[ \t]*[^#\n]*(?:source|\.)[ \t]+[^\n]*gmf\.(?:zsh|bash)", active):
         raise ValueError(g.t("linux_registration_conflict"))
@@ -541,9 +402,10 @@ def run_zsh_checker(*args: str, content: bytes = b"") -> subprocess.CompletedPro
 
 
 def check_zshrc(content: bytes, wrapper: Path, legacy: Path) -> Path | None:
-    active = active_lines(content, "zsh")
+    source = ShellSource(content, "zsh")
+    active = source.content
     check_definitions(active)
-    check_alias_definitions(active, "zsh")
+    check_alias_definitions(active, "zsh", source)
     check_errexit(active, "zsh")
     result = run_zsh_checker(str(wrapper), str(legacy), shlex.quote(str(legacy)), content=content)
     if result.returncode == 2:
@@ -561,11 +423,12 @@ def appended_block(original: bytes, block: bytes) -> bytes:
 def check_fish_config(config: Path) -> None:
     for path in (config / "fish/config.fish", *(config / "fish/conf.d").glob("*.fish")):
         try:
-            content = active_lines(path.read_bytes(), "fish")
+            source = ShellSource(path.read_bytes(), "fish")
+            content = source.content
         except FileNotFoundError:
             continue
         check_definitions(content)
-        check_alias_definitions(content, "fish")
+        check_alias_definitions(content, "fish", source)
         if re.search(
             STARTUP_COMMAND + rb"(?:set[ \t]+[^;\n]*\bfish_function_path\b|exit\b)",
             content,

@@ -533,3 +533,98 @@ fn changed_branch_invalidates_prior_worktree_measurement() {
     assert!(snap.repos[0].topology.as_ref().unwrap().worktrees_error);
     assert!(snap.repos[0].access);
 }
+
+#[test]
+fn literal_dash_previews_the_staged_content() {
+    let f = Fixture::new();
+    f.initial();
+    f.file("-", "literal dash\n");
+    let changes = f.changes();
+    let i = find(&changes, "-");
+    let p = changes.preview(i, "unstaged").unwrap();
+    assert!(p.text.contains("+literal dash"));
+    changes.set_staged(i, &p, true).unwrap();
+    assert_eq!(f.git(&["show", ":-"]), "literal dash");
+}
+
+#[test]
+fn cached_removal_does_not_hide_the_working_copy() {
+    let f = Fixture::new();
+    f.initial();
+    f.git(&["rm", "--cached", "first"]);
+    let c = f.changes();
+    let i = find(&c, "first");
+    assert_eq!(c.preview(i, "total").unwrap().text, "");
+    f.file("first", "recreated\n");
+    let c = f.changes();
+    let p = c.preview(i, "total").unwrap().text;
+    assert!(p.contains("-initial") && p.contains("+recreated"), "{p}");
+    assert!(!c.preview(i, "staged").unwrap().text.contains("+recreated"));
+    assert!(
+        c.preview(i, "unstaged")
+            .unwrap()
+            .text
+            .contains("+recreated")
+    );
+}
+
+#[test]
+fn file_directory_replacements_have_separate_previews() {
+    let f = Fixture::new();
+    f.initial();
+    f.git(&["rm", "first"]);
+    fs::create_dir(f.repo.join("first")).unwrap();
+    f.file("first/child", "inside\n");
+    f.git(&["add", "first"]);
+    for reverse in [false, true] {
+        let c = f.changes();
+        for layer in ["total", "staged"] {
+            let outer = c.preview(find(&c, "first"), layer).unwrap().text;
+            let inner = c.preview(find(&c, "first/child"), layer).unwrap().text;
+            assert!(
+                outer.contains("initial") && !outer.contains("inside"),
+                "{outer}"
+            );
+            assert!(
+                inner.contains("inside") && !inner.contains("initial"),
+                "{inner}"
+            );
+        }
+        if !reverse {
+            f.git(&["commit", "-qm", "folder"]);
+            f.git(&["rm", "-r", "first"]);
+            f.file("first", "initial\n");
+            f.git(&["add", "first"]);
+        }
+    }
+}
+
+#[test]
+fn removing_a_special_head_entry_is_not_a_regular_commit() {
+    let f = Fixture::new();
+    f.initial();
+    let oid = f.git(&["rev-parse", "HEAD:first"]);
+    f.git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("120000,{oid},link"),
+    ]);
+    f.git(&["commit", "-qm", "link"]);
+    f.git(&["rm", "--cached", "link"]);
+    let before = f.git(&["rev-parse", "HEAD"]);
+    let c = f.changes();
+    assert_eq!(c.commit(&[find(&c, "link")], "remove"), Err("path"));
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), before);
+}
+
+#[test]
+fn invalid_nested_git_marker_never_selects_the_parent() {
+    let f = Fixture::new();
+    f.initial();
+    let child = f.repo.join("child");
+    fs::create_dir_all(child.join(".git")).unwrap();
+    let data = crate::scan(&child, &Config::default(), |_| {}).unwrap();
+    assert!(data.repos[0].unknown && data.changes(0).is_err());
+    assert!(Changes::read(&child, "nested").is_err());
+}

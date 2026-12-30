@@ -48,11 +48,7 @@ impl<'a> Session<'a> {
         #[cfg(unix)]
         let objects = objects.as_os_str().as_encoded_bytes();
         #[cfg(windows)]
-        let normalized = objects
-            .to_str()
-            .ok_or("unsupported")?
-            .trim_start_matches(r"\\?\")
-            .replace('\\', "/");
+        let normalized = crate::git::windows_git_path(objects.to_str().ok_or("unsupported")?);
         #[cfg(windows)]
         let objects = normalized.as_bytes();
         if objects.iter().any(|b| matches!(*b, b'\n' | b'\r')) {
@@ -291,12 +287,6 @@ pub(super) fn pull(ticket: &Ticket) -> Result<&'static str> {
     // Es folgt keinem HEAD und schützt kollidierende unversionierte Dateien.
     let hooks = session.work.path().join("disabled");
     let option = format!("core.hooksPath={}", hooks.to_str().ok_or("unsupported")?);
-    let lock = ticket.path.join(".git/HEAD.lock");
-    let guard = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&lock)
-        .map_err(|_| "locked")?;
     let local = |args: &[&str]| {
         git.run_git_logged(
             args,
@@ -306,8 +296,14 @@ pub(super) fn pull(ticket: &Ticket) -> Result<&'static str> {
             },
         )
     };
-    let checkout: Result<()> = (|| {
+    git.update_head_logged(&option, &ticket.head, &ticket.destination.base, || {
         ticket.validate(&cfg)?;
+        if !matches!(
+            git.run(&["symbolic-ref", "--no-recurse", "-q", &ticket.reference()]),
+            Ok((1, _))
+        ) {
+            return Err("changed");
+        }
         git.run_git(&[
             "merge-base",
             "--is-ancestor",
@@ -338,24 +334,7 @@ pub(super) fn pull(ticket: &Ticket) -> Result<&'static str> {
         ])
         .map_err(|_| "uncertain")?;
         Ok(())
-    })();
-    drop(guard);
-    fs::remove_file(lock).map_err(|_| "uncertain")?;
-    checkout?;
-    // Git benötigt HEAD.lock für das Reflog. Auch während dieser Übergabe
-    // niemals einen inzwischen ausgecheckten anderen Branch bewegen.
-    local(&[
-        "-c",
-        &option,
-        "update-ref",
-        "--no-deref",
-        "-m",
-        "pull: fast-forward",
-        &ticket.reference(),
-        &ticket.destination.base,
-        &ticket.head,
-    ])
-    .map_err(|_| "uncertain")?;
+    })?;
     if git
         .run_git(&["symbolic-ref", "-q", "HEAD"])
         .map_err(|_| "uncertain")?

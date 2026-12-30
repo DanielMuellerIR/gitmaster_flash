@@ -244,6 +244,21 @@ pub fn interact(
     Ok(result)
 }
 
+fn fetch_cancelled() -> std::io::Result<bool> {
+    use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+    while event::poll(std::time::Duration::ZERO)? {
+        if let Event::Key(key) = event::read()?
+            && key.kind == KeyEventKind::Press
+            && (key.code == KeyCode::Esc
+                || (key.code == KeyCode::Char('c')
+                    && key.modifiers.contains(KeyModifiers::CONTROL)))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub fn sync(
     term: &mut ratatui::DefaultTerminal,
     data: &Snapshot,
@@ -361,11 +376,32 @@ pub fn sync(
         return Ok(vec![]);
     }
     let mut outcomes = Vec::new();
+    let mut cancelled = false;
     for p in plans {
         let name = format!("{} · {}", p.name, p.remote);
+        // Einen laufenden Ref-Wechsel erst abschließen. Der Abbruch gilt ab
+        // dem nächsten Ziel und bleibt für den Rest der Liste bestehen.
+        if all && (cancelled || fetch_cancelled()?) {
+            cancelled = true;
+            outcomes.push(format!(
+                "{name} · {}",
+                tr("Ausgelassen (Abbruch)", "Skipped (cancelled)")
+            ));
+            continue;
+        }
         term.draw(|frame| {
             frame.render_widget(
-                ratatui::widgets::Paragraph::new(format!(" {action} · {name} …")),
+                ratatui::widgets::Paragraph::new(format!(
+                    " {action} · {name} … {}",
+                    if all {
+                        tr(
+                            "Esc / Strg+C · danach stoppen",
+                            "Esc / Ctrl+C · stop after this one",
+                        )
+                    } else {
+                        ""
+                    }
+                )),
                 frame.area(),
             )
         })?;

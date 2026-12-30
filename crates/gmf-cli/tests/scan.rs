@@ -286,17 +286,28 @@ fn diff_is_literal_and_separates_index_from_worktree() {
     f.git(&["config", "diff.demo.textconv", "nonexistent-textconv"]);
     fs::write(f.repo.join(".gitattributes"), "* diff=demo\n").unwrap();
     let data = gmf_core::scan(&f.repo, &gmf_core::Config::default(), |_| {}).unwrap();
-    let files = &data.repos[0].files;
-    let selected = files.iter().position(|(_, p)| p == "[test]").unwrap();
-    let diff = data.file_diff(0, selected).unwrap();
-    assert!(diff.staged.contains("+staged"));
-    assert!(diff.unstaged.contains("+unstaged"));
-    assert!(!diff.staged.contains("not selected"));
+    let changes = data.changes(0).unwrap();
+    let selected = changes
+        .files
+        .iter()
+        .position(|f| f.name == "[test]")
+        .unwrap();
+    let staged = changes.preview(selected, "staged").unwrap().text;
+    assert!(staged.contains("+staged"));
+    assert!(
+        changes
+            .preview(selected, "unstaged")
+            .unwrap()
+            .text
+            .contains("+unstaged")
+    );
+    assert!(!staged.contains("not selected"));
     fs::write(&file, "x".repeat(600 * 1024)).unwrap();
-    assert!(matches!(data.file_diff(0, selected), Err("large")));
-    assert!(data.file_diff(0, files.len()).is_err());
-    let new_file = files.iter().position(|(code, _)| *code == 'U').unwrap();
-    assert!(data.file_diff(0, new_file).is_err());
+    assert!(matches!(
+        changes.preview(selected, "unstaged"),
+        Err("large")
+    ));
+    assert!(changes.preview(changes.files.len(), "total").is_err());
 }
 
 #[test]
@@ -628,4 +639,76 @@ fn compares_target_identity_and_marks_older_or_uninspected_data() {
     f.git(&["worktree", "add", "-q", "--detach", "../outside", "HEAD"]);
     fs::write(&file, f.run(&f.repo, &["--json"], 0).stdout).unwrap();
     assert_eq!(target(1)["findings"][0]["reasons"][0], "worktrees");
+}
+
+#[test]
+fn shared_grafts_hide_remote_conclusions_in_a_linked_worktree() {
+    let f = Fixture::new();
+    f.commit();
+    let work = f.root.join("linked");
+    f.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "extra",
+        work.to_str().unwrap(),
+    ]);
+    fs::create_dir_all(f.repo.join(".git/info")).unwrap();
+    fs::write(f.repo.join(".git/info/grafts"), "# altered ancestry\n").unwrap();
+    let json: Value = serde_json::from_slice(&f.run(&work, &["--json"], 1).stdout).unwrap();
+    let row = &json["repos"][0];
+    assert_eq!(row["access"], true);
+    assert_eq!(row["review"], true);
+    assert_eq!(row["otherBranches"], 0);
+    assert_eq!(row["uncoveredCommits"], serde_json::json!({}));
+    let list = String::from_utf8(f.run(&work, &["--list", "--table"], 1).stdout).unwrap();
+    assert!(list.contains('?'), "{list}");
+}
+
+#[test]
+fn shallow_side_branch_stays_visible_when_main_is_synced() {
+    let f = Fixture::new();
+    f.commit();
+    f.git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://example.org/team/project",
+    ]);
+    f.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    f.git(&["checkout", "-qb", "side"]);
+    f.git(&["commit", "--allow-empty", "-qm", "side"]);
+    f.git(&["checkout", "-q", "main"]);
+    let head = f
+        .command("git")
+        .arg("-C")
+        .arg(&f.repo)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    assert!(head.status.success());
+    fs::write(f.repo.join(".git/shallow"), head.stdout).unwrap();
+    let report = f.run(&f.repo, &["--json"], 0).stdout;
+    let snapshot: Value = serde_json::from_slice(&report).unwrap();
+    assert!(
+        snapshot["repos"][0]["branches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row[0] == "side" && row[3] == "unknown")
+    );
+    let file = f.root.join("snapshot.json");
+    fs::write(&file, report).unwrap();
+    let comparison = f.run(&f.repo, &["--against", file.to_str().unwrap(), "--json"], 1);
+    assert!(
+        String::from_utf8(comparison.stdout)
+            .unwrap()
+            .contains("unknown")
+    );
+    let compact = String::from_utf8(f.run(&f.repo, &["--list", "--compact"], 0).stdout).unwrap();
+    assert!(
+        compact.contains("⑂1") && !compact.contains("✔"),
+        "{compact}"
+    );
 }

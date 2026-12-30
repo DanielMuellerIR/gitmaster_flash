@@ -43,6 +43,8 @@ fn marker(repo: &Repo) -> (String, Color) {
             (0, n @ 1..) => return (format!("↓{n}"), LightRed),
             (n @ 1.., 0) => return (format!("↑{n}"), Yellow),
             _ if repo.publish => ("G", HEADING),
+            _ if repo.other_branches > 0 => return (format!("⑂{}", repo.other_branches), Yellow),
+            _ if repo.review => ("?", Yellow),
             _ => ("✔", LightGreen),
         }
     } else if repo.publish {
