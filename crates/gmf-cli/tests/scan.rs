@@ -632,6 +632,21 @@ fn compares_target_identity_and_marks_older_or_uninspected_data() {
     f.git(&["remote", "set-url", "origin", "ssh://git@example.org/case"]);
     assert_eq!(target(1)["findings"][0]["reasons"][0], "remotes");
     let mut old: Value = serde_json::from_slice(&bytes).unwrap();
+    old["repos"][0]["remotes"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("endpoint_identity_version");
+    fs::write(&file, old.to_string()).unwrap();
+    assert_eq!(
+        target(1)["findings"][0]["reasons"],
+        serde_json::json!(["endpoint_incomparable"])
+    );
+    old["repos"][0]["remotes"][0]["ahead"] = serde_json::json!(3);
+    fs::write(&file, old.to_string()).unwrap();
+    assert_eq!(
+        target(1)["findings"][0]["reasons"],
+        serde_json::json!(["endpoint_incomparable", "remotes"])
+    );
     old["repos"][0].as_object_mut().unwrap().remove("topology");
     fs::write(&file, old.to_string()).unwrap();
     assert_eq!(target(1)["findings"][0]["reasons"][0], "unknown");

@@ -75,6 +75,10 @@ impl Folders {
         }
     }
 
+    pub(super) fn contains(&self, path: &Path) -> bool {
+        self.paths.iter().any(|entry| entry == path)
+    }
+
     pub(super) fn summary(&self) -> Value {
         let items: Vec<_> = self
             .paths
@@ -200,8 +204,10 @@ pub(super) fn change_folder_tab(
         .lock()
         .unwrap()
         .retain(|path, _| tabs.paths.contains(path));
-    let _path = result?;
-    Ok(tabs.summary())
+    let mut summary = tabs.summary();
+    // Nach reload_locked ist auch bei einer überholten Auswahl die neue Liste verbindlich.
+    summary["changed"] = json!(result.is_ok());
+    Ok(summary)
 }
 
 #[cfg(test)]

@@ -452,6 +452,24 @@ the package format in the executable. For Mac updates, archive the notarized
 app with its stapled ticket and verify it again after extraction. Keep the DMG
 separate.
 
+On each build host, create a record for each final package after packaging.
+The tool requires Python 3.11 or newer and reads the checked-out workspace
+version. Run the matching line for each new package in a fresh directory.
+
+```sh
+export GMF_UPDATE_DIR="$PWD/dist/native"
+python3 tools/update_manifest.py "$GMF_UPDATE_DIR" darwin-aarch64-app
+python3 tools/update_manifest.py "$GMF_UPDATE_DIR" linux-x86_64-appimage
+python3 tools/update_manifest.py "$GMF_UPDATE_DIR" linux-x86_64-deb
+python3 tools/update_manifest.py "$GMF_UPDATE_DIR" windows-aarch64-nsis
+python3 tools/update_manifest.py "$GMF_UPDATE_DIR" windows-x86_64-nsis
+```
+
+Transfer the five JSON records from their respective builds along with
+the packages to a fresh signing directory over a trusted channel. The
+`merge` step checks the packages against those records. If a mismatch occurs,
+inspect the build and regenerate the affected record at its source.
+
 The standalone tool in `tools/sign-update` reads `TAURI_SIGNING_PRIVATE_KEY`
 and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` from the protected process environment
 when signing. Before signing, it verifies all five packages against
@@ -463,6 +481,7 @@ publish anything.
 
 ```sh
 export GMF_UPDATE_DIR="$PWD/dist/native"
+python3 tools/update_manifest.py "$GMF_UPDATE_DIR" merge
 cargo run --locked --release --manifest-path tools/sign-update/Cargo.toml -- sign "$GMF_UPDATE_DIR"
 cargo run --locked --release --manifest-path tools/sign-update/Cargo.toml -- verify "$GMF_UPDATE_DIR"
 cargo test --locked --release -p gitmaster-flash verify_release_packages -- --ignored

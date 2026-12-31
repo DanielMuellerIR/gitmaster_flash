@@ -703,7 +703,9 @@ mod tests {
     use std::process::Command;
 
     fn git_cmd(repo: &Path, args: &[&str]) -> String {
-        let out = Command::new("git")
+        let mut git = Command::new("git");
+        crate::git::clear_git_context(&mut git);
+        let out = git
             .args(args)
             .current_dir(repo)
             .env("GIT_AUTHOR_NAME", "Test")

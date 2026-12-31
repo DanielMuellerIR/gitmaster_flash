@@ -306,6 +306,9 @@ def _parse_alias_words(
                 if dynamic == "param" and not (ch == b'"' and re.match(rb"[A-Za-z0-9_.-]+=", word)):
                     raise ValueError(g.t("linux_registration_conflict"))
                 body = content[pos + 1 : end - 1]
+                # Mehrwertige Parameter können zusätzliche Aliasdefinitionen erzeugen.
+                if ch == b'"' and b"$" in re.sub(rb"\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)", b"", body):
+                    raise ValueError(g.t("linux_registration_conflict"))
                 if ch == b"$":
                     # Nur ein schon bekannter Aliasname darf einen ANSI-C-Wert haben.
                     if not re.match(rb"[A-Za-z0-9_.-]+=", word):

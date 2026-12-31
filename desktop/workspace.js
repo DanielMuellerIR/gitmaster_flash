@@ -234,6 +234,7 @@ function inventoryDialog(){
         const data=ssh?await native.invoke('compare_ssh',{time:source.time,target,de:lang==='de'}):await native.invoke('inventory_file',{time:source.time,save});
         if (data===null) {modal.close();return;}
         const labels={unknown:TR('Prüfung unvollständig','Incomplete inspection'),work:TR('Arbeitsstand prüfen','Review working tree'),
+          endpoint_incomparable:TR('Zielkennungen nicht vergleichbar','Endpoint identifiers not comparable'),
           head:'HEAD',worktrees:'Worktrees',remotes:'Remotes',branches:'Branches',stashes:'Stashes',modules:TR('Submodule','Submodules'),
           sync:TR('Gemeinsamer Sync-Bedarf','Shared sync difference'),here:TR('Nur hier','Only here'),there:TR('Nur dort','Only there')};
         const note=save?TR('Stand gespeichert.','Scan saved.'):data.length?data.length+TR(' Repos zu prüfen',' repositories to review'):TR('Keine Auffälligkeiten in den verglichenen Merkmalen.','No issues in the compared fields.');

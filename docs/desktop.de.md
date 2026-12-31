@@ -480,6 +480,25 @@ nicht lesen kann. Der Installer trägt das Paketformat in die Anwendung ein.
 Das DMG selbst ist kein Updatearchiv. Erst nach der Notarisierung die App
 mit ihrem angehefteten Ticket archivieren und nach dem Entpacken erneut prüfen.
 
+Auf jedem Bausystem nach dem letzten Paketierungsschritt den Nachweis
+für jedes dort gebaute Paket erzeugen. Das Werkzeug benötigt Python 3.11
+oder neuer und liest die Version aus dem ausgecheckten Workspace.
+Die passende Zeile je Paket im frischen Paketverzeichnis ausführen.
+
+```sh
+export GMF_UPDATE_DIR="$PWD/dist/native"
+python3 tools/update_manifest.py "$GMF_UPDATE_DIR" darwin-aarch64-app
+python3 tools/update_manifest.py "$GMF_UPDATE_DIR" linux-x86_64-appimage
+python3 tools/update_manifest.py "$GMF_UPDATE_DIR" linux-x86_64-deb
+python3 tools/update_manifest.py "$GMF_UPDATE_DIR" windows-aarch64-nsis
+python3 tools/update_manifest.py "$GMF_UPDATE_DIR" windows-x86_64-nsis
+```
+
+Die fünf JSON-Belege aus den jeweiligen Builds über einen vertrauenswürdigen
+Weg zusammen mit den Paketen in ein frisches Signierverzeichnis übertragen.
+Dort prüft der Schritt `merge` die Pakete gegen die Belege. Bei einer Abweichung
+den Bau überprüfen und den betroffenen Beleg am Bauort neu erzeugen.
+
 Das separate Werkzeug in `tools/sign-update` liest beim Signieren
 `TAURI_SIGNING_PRIVATE_KEY` und `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` aus der
 geschützten Prozessumgebung. Es prüft alle fünf Pakete vor der ersten Signatur
@@ -491,6 +510,7 @@ unabhängig. Die folgenden Schritte veröffentlichen nichts.
 
 ```sh
 export GMF_UPDATE_DIR="$PWD/dist/native"
+python3 tools/update_manifest.py "$GMF_UPDATE_DIR" merge
 cargo run --locked --release --manifest-path tools/sign-update/Cargo.toml -- sign "$GMF_UPDATE_DIR"
 cargo run --locked --release --manifest-path tools/sign-update/Cargo.toml -- verify "$GMF_UPDATE_DIR"
 cargo test --locked --release -p gitmaster-flash verify_release_packages -- --ignored

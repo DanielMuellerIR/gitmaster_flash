@@ -7,6 +7,7 @@ const personal = embedded.startsWith('{') ? JSON.parse(embedded) : null;
 const demo = demoData();
 const native = window.__TAURI__?.core;
 let source = native ? {root:'',repos:[],phase:'empty'} : personal || demo;
+let scanCancelled=false;
 let startingDesktop=!!native, scanning = false, scanError = '', smoke = false;
 let windowChrome = '', maximized = false;
 const waiting = () => source.phase==='names' || source.phase==='local';
@@ -584,7 +585,7 @@ function run(action,id) {
     case 'source': if (native) readFolder(true); else sourceDialog(); break;
     case 'refresh': if (native && source.root) readFolder(false); break;
     case 'pull': case 'push': case 'fetch': case 'refresh-all': transferDialog(action,id); break;
-    case 'cancel': if (scanning) native.invoke('cancel_scan'); break;
+    case 'cancel': if (scanning) {scanCancelled=true;native.invoke('cancel_scan');} break;
     case 'switch':
       if ((source===demo)===(id==='demo')) break;
       source = id==='demo'?demo:personal;
@@ -809,29 +810,31 @@ async function readFolder(choose,dropId=null,tabId=null) {
     tabVisits.set(scopeKey,{source,query,tab,active,scroll:saved.scroll,firstScan,changedNames,view});
   }
   scanning=true;
+  scanCancelled=false;
   scanError='';
   const visit=tabVisits.get(tabId);
   let switched=false, finished=false, ok=false, failure, scroll;
-  const progress=new native.Channel();
-  progress.onmessage=partial=>{
-    // Vollständige Daten bleiben während der Aktualisierung bedienbar.
-    if (finished || visit || (!switching && previous.phase==='complete')) return;
-    applyScan(partial,!switched);
-    switched=true;
-  };
   try {
     if (tabId!==null) {
       switched=true;
       showFolderTab(tabId,visit);
       if (visit) {
+        tabVisits.delete(tabId);
         const fresh=await native.invoke('resume_folder',{id:tabId,time:source.time});
         // Ab jetzt gehören auch die nativen Aktionen zum Ziel. Ein Scanfehler
         // lässt dessen letzte vollständige Anzeige stehen.
         switched=false;
-        tabVisits.delete(tabId);
         if (fresh) return;
       }
     } else render();
+    if (scanCancelled) throw 'cancelled';
+    const progress=new native.Channel();
+    progress.onmessage=partial=>{
+      // Vollständige Daten bleiben während der Aktualisierung bedienbar.
+      if (finished || visit || (!switching && previous.phase==='complete')) return;
+      applyScan(partial,!switched);
+      switched=true;
+    };
     const result=await native.invoke('scan',{choose,progress,dropId,tabId});
     const [next,scope,info]=Array.isArray(result)?result:[result,''];
     finished=true;
@@ -854,7 +857,7 @@ async function readFolder(choose,dropId=null,tabId=null) {
         restoreWorkspace({favoritesOnly:true});
       }
       tabVisits.delete(scope);
-      if (newScope || choose) header();
+      if (newScope || choose || info) header();
       activity(next.repos.length+TR(' Repos lokal geprüft',' repositories scanned locally')+' · '+next.elapsedMs+' ms');
       ok=true;
     }

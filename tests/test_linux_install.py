@@ -412,6 +412,8 @@ raise SystemExit(int(os.environ.get('GMF_TEST_RC', '0')))
         for bad in (
             'alias work="cd ${HOME}/work" gmf="evil"\n',
             'alias work="$(id)"\n',
+            'alias "work=""${defs[@]}"\n',
+            'alias work="$@"\n',
             'alias "${NAME}=evil"\n',
         ):
             with self.subTest(bad=bad):

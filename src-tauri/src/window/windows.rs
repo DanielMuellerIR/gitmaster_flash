@@ -126,9 +126,11 @@ unsafe fn attach(parent: HWND, webview: HWND) -> bool {
                     SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
                 ) != 0
                     && frame_for(parent).is_some()
+                    && layout(parent, &frame)
                 {
                     return true;
                 }
+                SetWindowRgn(webview, null_mut(), 1);
                 if RemoveWindowSubclass(parent, Some(frame_proc), SUBCLASS) != 0 {
                     drop(Rc::from_raw(data));
                 }
@@ -207,16 +209,16 @@ unsafe fn labels(window: HWND, frame: &Frame) {
     }
 }
 
-unsafe fn layout(window: HWND, frame: &Frame) {
+unsafe fn layout(window: HWND, frame: &Frame) -> bool {
     unsafe {
         let mut area = RECT::default();
         if IsIconic(window) != 0 || GetClientRect(window, &mut area) == 0 {
-            return;
+            return false;
         }
         let dpi = GetDpiForWindow(window) as i32;
         let current = (area.right, area.bottom, dpi, IsZoomed(window) != 0);
-        if frame.last_layout.replace(Some(current)) == Some(current) {
-            return;
+        if frame.last_layout.get() == Some(current) {
+            return true;
         }
         update_state(frame, &frame.hovered, None);
         let button_width = 46 * dpi / 96;
@@ -224,13 +226,16 @@ unsafe fn layout(window: HWND, frame: &Frame) {
         let left = (area.right - 3 * button_width).max(0);
         let view = CreateRectRgn(0, 0, area.right, area.bottom);
         let caption = CreateRectRgn(left, 0, area.right, button_height);
-        let valid = CombineRgn(view, view, caption, RGN_DIFF) != 0;
+        let valid =
+            !view.is_null() && !caption.is_null() && CombineRgn(view, view, caption, RGN_DIFF) != 0;
         DeleteObject(caption);
         if !valid || SetWindowRgn(frame.webview, view, 1) == 0 {
             DeleteObject(view);
+            frame.last_layout.set(None);
+            return false;
         }
         for (index, button) in frame.buttons.into_iter().enumerate() {
-            SetWindowPos(
+            if SetWindowPos(
                 button,
                 HWND_TOP,
                 left + index as i32 * button_width,
@@ -238,9 +243,15 @@ unsafe fn layout(window: HWND, frame: &Frame) {
                 button_width,
                 button_height,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
+            ) == 0
+            {
+                frame.last_layout.set(None);
+                return false;
+            }
         }
+        frame.last_layout.set(Some(current));
         labels(window, frame);
+        true
     }
 }
 

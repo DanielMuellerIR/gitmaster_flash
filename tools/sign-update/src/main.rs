@@ -3,18 +3,39 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use minisign::{PublicKey, PublicKeyBox, SecretKey, SecretKeyBox, SignatureBox};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::env;
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const PACKAGES: [(&str, &str, &str, &str); 5] = [
-    ("darwin-aarch64-app", "macos-arm64.app.tar.gz", "arm64", "app.tar.gz"),
-    ("linux-x86_64-appimage", "linux-x64.AppImage", "x64", "AppImage"),
+    (
+        "darwin-aarch64-app",
+        "macos-arm64.app.tar.gz",
+        "arm64",
+        "app.tar.gz",
+    ),
+    (
+        "linux-x86_64-appimage",
+        "linux-x64.AppImage",
+        "x64",
+        "AppImage",
+    ),
     ("linux-x86_64-deb", "linux-x64.deb", "x64", "deb"),
-    ("windows-aarch64-nsis", "windows-arm64-setup.exe", "arm64", "nsis"),
-    ("windows-x86_64-nsis", "windows-x64-setup.exe", "x64", "nsis"),
+    (
+        "windows-aarch64-nsis",
+        "windows-arm64-setup.exe",
+        "arm64",
+        "nsis",
+    ),
+    (
+        "windows-x86_64-nsis",
+        "windows-x64-setup.exe",
+        "x64",
+        "nsis",
+    ),
 ];
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -29,102 +50,15 @@ fn key() -> Result<SecretKey> {
     Ok(SecretKey::from_box(boxed, Some(password))?)
 }
 
-fn sha256_file(path: &Path) -> Result<String> {
-    const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
-        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
-        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
-        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
-        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
-        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
-        0xc67178f2,
-    ];
-    let mut state: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
-    let compress = |state: &mut [u32; 8], block: &[u8; 64]| {
-        let mut w = [0u32; 64];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes(block[i * 4..i * 4 + 4].try_into().unwrap());
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
-            let temp1 = h.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let temp2 = s0.wrapping_add(maj);
-            h = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(temp1);
-            d = c;
-            c = b;
-            b = a;
-            a = temp1.wrapping_add(temp2);
-        }
-        for (slot, delta) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
-            *slot = slot.wrapping_add(delta);
-        }
-    };
-    let mut file = File::open(path)?;
-    let mut buf = [0u8; 64 * 1024];
-    let mut tail = Vec::with_capacity(64);
-    let mut total: u64 = 0;
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        total += n as u64;
-        let mut slice = &buf[..n];
-        if !tail.is_empty() {
-            let need = 64 - tail.len();
-            if slice.len() < need {
-                tail.extend_from_slice(slice);
-                continue;
-            }
-            tail.extend_from_slice(&slice[..need]);
-            compress(&mut state, tail.as_slice().try_into().unwrap());
-            tail.clear();
-            slice = &slice[need..];
-        }
-        let chunks = slice.chunks_exact(64);
-        let rem = chunks.remainder();
-        for chunk in chunks {
-            compress(&mut state, chunk.try_into().unwrap());
-        }
-        tail.extend_from_slice(rem);
-    }
-    tail.push(0x80);
-    if tail.len() > 56 {
-        tail.resize(64, 0);
-        compress(&mut state, tail.as_slice().try_into().unwrap());
-        tail.clear();
-    }
-    tail.resize(56, 0);
-    tail.extend_from_slice(&(total * 8).to_be_bytes());
-    compress(&mut state, tail.as_slice().try_into().unwrap());
-    let mut out = String::with_capacity(64);
-    for word in state {
-        use std::fmt::Write;
-        let _ = write!(&mut out, "{word:08x}");
-    }
-    Ok(out)
+fn sha256_file(file: &mut File) -> Result<String> {
+    file.rewind()?;
+    let mut hash = Sha256::new();
+    std::io::copy(file, &mut hash)?;
+    file.rewind()?;
+    Ok(format!("{:x}", hash.finalize()))
 }
 
-fn check_package_format(path: &Path, format: &str, arch: &str) -> Result<()> {
-    let mut file = File::open(path)?;
+fn check_package_format(file: &mut File, format: &str, arch: &str) -> Result<()> {
     let mut head = [0u8; 64];
     let n = file.read(&mut head)?;
     match format {
@@ -159,7 +93,8 @@ fn check_package_format(path: &Path, format: &str, arch: &str) -> Result<()> {
 
 /// Bindet alle fünf endgültigen Pakete vor dem Signieren an Version,
 /// Zielarchitektur, Paketformat und SHA-256 aus `build-manifest.json`.
-fn verify_build_manifest(dir: &Path, expected_version: &str) -> Result<()> {
+fn verify_build_manifest(dir: &Path, expected_version: &str) -> Result<Vec<File>> {
+    let mut snapshots = Vec::new();
     let manifest_path = dir.join("build-manifest.json");
     let manifest: Value = serde_json::from_slice(&fs::read(&manifest_path)?)?;
     if manifest["version"].as_str() != Some(expected_version) {
@@ -174,7 +109,10 @@ fn verify_build_manifest(dir: &Path, expected_version: &str) -> Result<()> {
     for (platform, suffix, arch, format) in PACKAGES {
         let name = format!("Gitmaster-Flash-{suffix}");
         let path = dir.join(&name);
-        if !path.is_file() || path.metadata()?.len() == 0 {
+        // Anonyme Kopien bleiben auch bei einem parallelen Neubau an dieselben Bytes gebunden.
+        let mut source = File::open(&path)?;
+        let mut snapshot = tempfile::tempfile()?;
+        if !source.metadata()?.is_file() || std::io::copy(&mut source, &mut snapshot)? == 0 {
             return Err(format!("Fehlendes oder leeres Paket {name}").into());
         }
         let record = platforms
@@ -188,16 +126,18 @@ fn verify_build_manifest(dir: &Path, expected_version: &str) -> Result<()> {
             || record["version"].as_str() != Some(expected_version)
             || record["arch"].as_str() != Some(arch)
             || record["format"].as_str() != Some(format)
-            || record["size"].as_u64() != Some(path.metadata()?.len())
+            || record["size"].as_u64() != Some(snapshot.metadata()?.len())
         {
             return Err(format!("Build-Nachweis weicht für {name} ab").into());
         }
-        check_package_format(&path, format, arch)?;
-        if sha256_file(&path)? != expected_sha {
+        snapshot.rewind()?;
+        check_package_format(&mut snapshot, format, arch)?;
+        if sha256_file(&mut snapshot)? != expected_sha {
             return Err(format!("Paketbytes weichen vom Build-Nachweis ab: {name}").into());
         }
+        snapshots.push(snapshot);
     }
-    Ok(())
+    Ok(snapshots)
 }
 
 fn run(dir: &Path, sign: bool) -> Result<()> {
@@ -217,18 +157,18 @@ fn run(dir: &Path, sign: bool) -> Result<()> {
         })
         .ok_or("version")?;
     // Vor dem ersten Signiervorgang alle fünf Pakete gegen den Build-Nachweis prüfen.
-    verify_build_manifest(dir, version)?;
+    let snapshots = verify_build_manifest(dir, version)?;
     let secret = if sign { Some(key()?) } else { None };
     let mut feed = json!({"version":version,"platforms":{}});
     let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    for (platform, suffix, _, _) in PACKAGES {
+    for ((platform, suffix, _, _), mut snapshot) in PACKAGES.into_iter().zip(snapshots) {
         let name = format!("Gitmaster-Flash-{suffix}");
-        let path = dir.join(&name);
         let sig_path = dir.join(format!("{name}.sig"));
         let binding = format!("file:{name}\tversion:{version}");
         let signature = if let Some(sk) = &secret {
             let comment = format!("timestamp:{timestamp}\t{binding}");
-            let sig = minisign::sign(Some(&pk), sk, File::open(&path)?, Some(&comment), None)?;
+            snapshot.rewind()?;
+            let sig = minisign::sign(Some(&pk), sk, &mut snapshot, Some(&comment), None)?;
             STANDARD.encode(sig.to_string())
         } else {
             fs::read_to_string(&sig_path)?.trim().to_owned()
@@ -237,7 +177,8 @@ fn run(dir: &Path, sign: bool) -> Result<()> {
         if !sig.trusted_comment()?.ends_with(&format!("\t{binding}")) {
             return Err("Paketname oder Version weicht ab".into());
         }
-        minisign::verify(&pk, &sig, File::open(&path)?, true, false, false)?;
+        snapshot.rewind()?;
+        minisign::verify(&pk, &sig, &mut snapshot, true, false, false)?;
         if sign {
             fs::write(sig_path, &signature)?;
         }
@@ -296,7 +237,7 @@ mod tests {
             let path = dir.join(&name);
             let bytes = sample_bytes(format);
             fs::write(&path, &bytes).unwrap();
-            let digest = sha256_file(&path).unwrap();
+            let digest = sha256_file(&mut File::open(&path).unwrap()).unwrap();
             platforms.insert(
                 platform.into(),
                 json!({
@@ -315,6 +256,27 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn reads_verified_snapshot_after_path_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        write_valid_dir(dir.path(), "1");
+        let mut snapshots = verify_build_manifest(dir.path(), "1").unwrap();
+        fs::write(
+            dir.path().join("Gitmaster-Flash-macos-arm64.app.tar.gz"),
+            b"abc",
+        )
+        .unwrap();
+        let mut bytes = vec![];
+        snapshots[0].read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, sample_bytes("app.tar.gz"));
+        let mut abc =
+            File::open(dir.path().join("Gitmaster-Flash-macos-arm64.app.tar.gz")).unwrap();
+        assert_eq!(
+            sha256_file(&mut abc).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     #[test]

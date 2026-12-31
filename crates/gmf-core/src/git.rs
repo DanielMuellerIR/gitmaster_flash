@@ -28,6 +28,23 @@ pub(crate) struct Git<'a> {
     pub cancelled: &'a AtomicBool,
 }
 
+pub(crate) fn clear_git_context(cmd: &mut Command) {
+    // Insbesondere bei einem Start aus einem Git-Hook darf kein fremder Index wirken.
+    for (key, _) in std::env::vars_os() {
+        if key
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("GIT_")
+            && !matches!(
+                key.to_str(),
+                Some("GIT_CONFIG_NOSYSTEM" | "GIT_CONFIG_GLOBAL" | "GIT_CONFIG_SYSTEM")
+            )
+        {
+            cmd.env_remove(key);
+        }
+    }
+}
+
 impl Git<'_> {
     pub fn run_git(&self, args: &[&str]) -> Result<Vec<u8>, ()> {
         let (code, out) = self.run(args)?;
@@ -128,20 +145,7 @@ impl Git<'_> {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        // Insbesondere bei einem Start aus einem Git-Hook darf kein fremder Index wirken.
-        for (key, _) in std::env::vars_os() {
-            if key
-                .to_string_lossy()
-                .to_ascii_uppercase()
-                .starts_with("GIT_")
-                && !matches!(
-                    key.to_str(),
-                    Some("GIT_CONFIG_NOSYSTEM" | "GIT_CONFIG_GLOBAL" | "GIT_CONFIG_SYSTEM")
-                )
-            {
-                cmd.env_remove(key);
-            }
-        }
+        clear_git_context(&mut cmd);
         cmd.env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_NO_LAZY_FETCH", "1")
             .env("GIT_ALLOW_PROTOCOL", "")

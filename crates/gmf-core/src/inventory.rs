@@ -183,9 +183,16 @@ impl Inventory {
                             reasons.push("modules");
                         }
                     }
+                    if local.remotes.iter().zip(&row.remotes).any(|(l, r)| {
+                        l.endpoint_identity_version != r.endpoint_identity_version
+                            && l.endpoint_id != r.endpoint_id
+                    }) {
+                        reasons.push("endpoint_incomparable");
+                    }
                     if local.remotes.len() != row.remotes.len()
                         || local.remotes.iter().zip(row.remotes).any(|(l, r)| {
-                            l.endpoint_id != r.endpoint_id
+                            (l.endpoint_identity_version == r.endpoint_identity_version
+                                && l.endpoint_id != r.endpoint_id)
                                 || l.tip != r.tip
                                 || (
                                     l.name.as_str(),

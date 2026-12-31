@@ -203,6 +203,7 @@ pub fn inspect(git: &Git, repo: &mut Repo) -> Result<(), ()> {
             .any(|s| github_host(&endpoint(s).0));
         let mut r = Remote {
             name: display(name.as_bytes()),
+            endpoint_identity_version: 2,
             endpoint_id: target
                 .fetch
                 .first()

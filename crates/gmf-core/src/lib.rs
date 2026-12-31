@@ -133,6 +133,8 @@ pub struct Remote {
     #[serde(default, rename = "endpointId")]
     pub endpoint_id: String,
     #[serde(default)]
+    pub endpoint_identity_version: u8,
+    #[serde(default)]
     pub tip: String,
     pub sync: bool,
     pub public: bool,

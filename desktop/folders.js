@@ -100,10 +100,11 @@ async function changeFolderTab(id,position) {
   const index=folders.findIndex(f=>f.id===id);
   if (index<0) return;
   const remove=position===null;
-  let closing=remove && scopeKey===id;
+  let closing=false;
   savingTabs=true;
   try {
-    updateFolders(await native.invoke('change_folder_tab',{id,remove,position}));
+    const info=await native.invoke('change_folder_tab',{id,remove,position});
+    updateFolders(info);
     if (scopeKey && !folders.some(f=>f.id===scopeKey)) {
       closing=true;
     }
@@ -112,6 +113,10 @@ async function changeFolderTab(id,position) {
       query='';view='all';sort='';direction=1;tab='overview';active=0;
       selected.clear();favorites.clear();firstScan=null;changedNames.clear();detailCache.clear();
       scanError='';
+    }
+    if (info.changed===false) {
+      scanError=TR('Tab-Liste wurde zwischenzeitlich geändert.','The tab list changed in another window.');
+      if (closing) activity(scanError);
     }
   } catch {
     scanError=TR('Tabs konnten nicht geändert werden.','Could not update tabs.');
