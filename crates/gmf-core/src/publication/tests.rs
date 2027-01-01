@@ -388,6 +388,61 @@ fn separate_worktree_configuration_is_checked_on_every_transfer() {
 }
 
 #[test]
+fn main_repo_with_extra_worktree_publishes_without_worktree_config_extension() {
+    let f = Fixture::new();
+    let linked = f._tmp.path().join("linked");
+    git(
+        &f.repo,
+        &["worktree", "add", "--detach", linked.to_str().unwrap()],
+    );
+    // Eine liegengebliebene config.worktree ohne aktiviertes extensions.worktreeConfig
+    // wird von Git ignoriert und darf das Haupt-Repo nicht blockieren.
+    fs::write(
+        f.repo.join(".git/config.worktree"),
+        "[http]\n\tproxy = http://example.invalid\n",
+    )
+    .unwrap();
+    assert_eq!(f.checked().publish()[0].status, "sent");
+    assert_eq!(f.tip(), f.head);
+}
+
+#[test]
+fn main_repo_with_extra_worktree_still_blocks_forbidden_active_worktree_config() {
+    let f = Fixture::new();
+    let linked = f._tmp.path().join("linked");
+    git(
+        &f.repo,
+        &["worktree", "add", "--detach", linked.to_str().unwrap()],
+    );
+    git(&f.repo, &["config", "extensions.worktreeConfig", "true"]);
+    git(
+        &f.repo,
+        &[
+            "config",
+            "--worktree",
+            "http.proxy",
+            "http://example.invalid",
+        ],
+    );
+    assert_eq!(f.preview().entries()[0].reason, Some("unsupported"));
+    assert_eq!(f.tip(), f.base);
+}
+
+#[test]
+fn linked_worktree_itself_remains_unsupported() {
+    let f = Fixture::new();
+    let linked = f._tmp.path().join("linked");
+    git(&f.repo, &["checkout", "-qb", "other"]);
+    git(
+        &f.repo,
+        &["worktree", "add", linked.to_str().unwrap(), "main"],
+    );
+    let snapshot = crate::scan(&linked, &Config::default(), |_| {}).unwrap();
+    let batch = snapshot.publication(&[0]).unwrap();
+    assert_eq!(batch.entries()[0].reason, Some("unsupported"));
+}
+
+#[test]
 fn blocked_clone_does_not_hide_the_eligible_one() {
     let a = Fixture::new();
     let b = Fixture::new();

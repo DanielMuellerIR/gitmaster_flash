@@ -95,6 +95,51 @@ impl Git<'_> {
             .is_ok_and(|dir| dir == self.path.join(".git"))
     }
 
+    /// Lehnt wirksame Repo- und Worktree-Einstellungen ab, die zum Muster passen
+    /// und nicht ausdrücklich freigegeben sind. System- und Benutzereinstellungen
+    /// bleiben unberührt; unbekannte Scopes oder Lesefehler sperren konservativ.
+    pub fn reject_repo_config(&self, pattern: &str, allowed: &[&[u8]]) -> Result<(), &'static str> {
+        let (code, out) = self
+            .run(&[
+                "config",
+                "--includes",
+                "--show-scope",
+                "--null",
+                "--name-only",
+                "--get-regexp",
+                "--",
+                pattern,
+            ])
+            .map_err(|_| "unsupported")?;
+        if code == 1 {
+            return Ok(());
+        }
+        if code != 0 {
+            return Err("unsupported");
+        }
+        let body = out.strip_suffix(b"\0").ok_or("unsupported")?;
+        if body.is_empty() {
+            return Err("unsupported");
+        }
+        let mut fields = body.split(|&b| b == 0);
+        while let Some(scope) = fields.next() {
+            let key = fields.next().ok_or("unsupported")?;
+            if key.is_empty() {
+                return Err("unsupported");
+            }
+            match scope {
+                b"system" | b"global" => {}
+                b"local" | b"worktree" | b"command" => {
+                    if !allowed.contains(&key) {
+                        return Err("unsupported");
+                    }
+                }
+                _ => return Err("unsupported"),
+            }
+        }
+        Ok(())
+    }
+
     /// Für den Ergebnisbericht nur den Arbeitsschritt und den Ausgang übernehmen.
     /// Die Originalausgabe (auch im Fehlerfall) darf keine URL ins Protokoll tragen.
     pub fn run_git_logged(

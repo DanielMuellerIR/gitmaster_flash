@@ -388,21 +388,7 @@ impl Target {
                 return Err("index");
             }
         }
-        for scope in ["--local", "--worktree"] {
-            if !matches!(
-                git.run(&[
-                    "config",
-                    scope,
-                    "--includes",
-                    "--name-only",
-                    "--get-regexp",
-                    r"^(filter\.|merge\..*\.driver|hook\.|core\.worktree)"
-                ]),
-                Ok((1, _))
-            ) {
-                return Err("unsupported");
-            }
-        }
+        git.reject_repo_config(r"^(filter\.|merge\..*\.driver|hook\.|core\.worktree)", &[])?;
         let mut files = vec![];
         for (name, xy) in row.raw_files.into_iter().zip(row.file_states) {
             let path = child_path(git.path, &name).map_err(|_| "collision")?;
@@ -825,5 +811,26 @@ mod tests {
         let remaining = stack(&git).unwrap();
         assert_eq!(remaining.len(), 3);
         assert!(remaining.iter().any(|(id, _)| id == &oid_b));
+    }
+
+    #[test]
+    fn main_repo_with_extra_worktree_applies_stash_without_worktree_config_extension() {
+        let dir = init_repo();
+        let repo = dir.path();
+        let extra_parent = tempfile::tempdir().unwrap();
+        let linked = extra_parent.path().join("linked");
+        git_cmd(
+            repo,
+            &["worktree", "add", "--detach", linked.to_str().unwrap()],
+        );
+        fs::write(repo.join("a.txt"), "stashed\n").unwrap();
+        git_cmd(repo, &["stash", "push", "-qm", "worktree-stash"]);
+
+        let snapshot = crate::scan(repo, &Config::default(), |_| {}).unwrap();
+        let shelf = snapshot.stashes(0).unwrap();
+        let plan = shelf.prepare("apply", &[0]).unwrap();
+        let outcome = plan.execute();
+        assert_eq!(outcome.status, "done");
+        assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "stashed\n");
     }
 }

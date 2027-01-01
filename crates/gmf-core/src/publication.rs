@@ -292,24 +292,13 @@ impl Ticket {
         {
             return Err("unsupported");
         }
-        // Git liest bei extensions.worktreeConfig zusätzlich config.worktree.
+        // Git meldet mit --show-scope nur tatsächlich wirksame Bereiche, auch bei
+        // weiteren Worktrees ohne aktiviertes extensions.worktreeConfig.
         // Nur Schlüsselnamen lesen, insbesondere keine Proxy- oder Header-Werte.
-        for scope in ["--local", "--worktree"] {
-            let (code, keys) = git.run(&[
-                "config", scope, "--includes", "--null", "--name-only", "--get-regexp",
-                r"^(core\.(worktree|gitproxy|sshcommand)|http\.|url\.|extensions\.|remote\..*\.(promisor|partialclonefilter)|filter\.lfs\.)",
-            ]).map_err(|_| "unsupported")?;
-            if !matches!(code, 0 | 1)
-                || keys.split(|&b| b == 0).any(|k| {
-                    !matches!(
-                        k,
-                        b"" | b"extensions.worktreeconfig" | b"extensions.objectformat"
-                    )
-                })
-            {
-                return Err("unsupported");
-            }
-        }
+        git.reject_repo_config(
+            r"^(core\.(worktree|gitproxy|sshcommand)|http\.|url\.|extensions\.|remote\..*\.(promisor|partialclonefilter)|filter\.lfs\.)",
+            &[b"extensions.worktreeconfig", b"extensions.objectformat"],
+        )?;
         if read(&["symbolic-ref", "--no-recurse", "-q", "HEAD"])?.trim_ascii()
             != self.reference().as_bytes()
         {
@@ -360,21 +349,7 @@ impl Ticket {
             {
                 return Err("unsupported");
             }
-            for scope in ["--local", "--worktree"] {
-                if !matches!(
-                    git.run(&[
-                        "config",
-                        scope,
-                        "--includes",
-                        "--name-only",
-                        "--get-regexp",
-                        r"^(filter\.|hook\.)"
-                    ]),
-                    Ok((1, _))
-                ) {
-                    return Err("unsupported");
-                }
-            }
+            git.reject_repo_config(r"^(filter\.|hook\.)", &[])?;
             if read(&["ls-tree", "-r", "-z", &self.destination.base])?
                 .split(|v| *v == 0)
                 .any(|line| line.starts_with(b"160000 "))
